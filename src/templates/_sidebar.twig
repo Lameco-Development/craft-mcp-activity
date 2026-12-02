@@ -15,9 +15,8 @@
                                as wide as one long unbroken name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
                             <td class="topalign" style="overflow-wrap:anywhere">
                                 <div>{{ event.sentenceHtml|raw }}</div>
-                                {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
-                                {# The name is self-reported and can be "0", which is false in Twig. #}
-                                {% if event.app is not same as('') %}<div class="smalltext light">{{ event.app }}</div>{% endif %}
+                                {% set details = [event.viaHtml, event.linkHtml]|filter(part => part is not null) %}
+                                {% if details is not empty %}<div class="smalltext light">{{ details|join(' · ')|raw }}</div>{% endif %}
                             </td>
                         </tr>
                     {% endfor %}

@@ -446,25 +446,39 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     expect($links)->toBe(['revisie', 'concept']);
 });
 
-it('shows the app name, also an app called "0", on a line that lets one long unbroken name wrap', function() {
+it('shows the app after "via" on a small line, cut at 30 characters with the full name in its title', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     $user = entrySidebarUser($section, true);
-    $longName = str_repeat('x', 120);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    $longName = 'Tool "<b>" & ' . str_repeat('x', 100);
     entrySidebarCall('2026-11-28 09:00', ['clientLabel' => $longName, 'elements' => [entrySidebarItem($entry)]]);
     entrySidebarCall('2026-11-28 10:00', ['clientLabel' => '0', 'elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-28 11:00', ['clientLabel' => null, 'clientInfoName' => null, 'elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-28 12:00', ['clientLabel' => null, 'clientInfoName' => null, 'elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    entrySidebarCall('2026-11-28 13:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
 
     entrySidebarCase()->actingAs($user);
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    // A table cell is at least as wide as its min-content, which break-word (word-wrap) does not lower;
-    // overflow-wrap:anywhere does, so a 120-character name cannot widen the panel past the sidebar.
-    $apps = array_map(
-        fn(DOMElement $node) => trim($node->textContent),
-        entrySidebarNodes($panel, './/tr/td[contains(translate(@style, " ", ""), "overflow-wrap:anywhere")]/div[contains(concat(" ", @class, " "), " light ")]'),
-    );
-    expect($apps)->toBe(['0', $longName]);
+    $details = array_map(function(DOMElement $row) {
+        $lines = entrySidebarNodes($row, './td[2]/div[contains(concat(" ", @class, " "), " smalltext ")]');
+
+        return $lines === [] ? null : preg_replace('/\s+/', ' ', trim($lines[0]->textContent));
+    }, entrySidebarNodes($panel, './/tr'));
+    // Newest first; an event without an app or a draft or revision to link has no second line.
+    expect($details)->toBe([
+        'via Claude · draft',
+        'draft',
+        null,
+        'via 0',
+        'via ' . mb_substr($longName, 0, 30) . '…',
+    ]);
+    $titled = entrySidebarNodes($panel, './/tr/td[2]//*[@title]');
+    expect($titled)->toHaveCount(1)
+        ->and($titled[0]->getAttribute('title'))->toBe($longName)
+        ->and(entrySidebarNodes($panel, './/b'))->toBe([]);
 });
 
 it('hides the panel while Craft\'s MCP server is off', function() {

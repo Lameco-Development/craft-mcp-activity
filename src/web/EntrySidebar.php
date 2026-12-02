@@ -17,6 +17,11 @@ class EntrySidebar
 {
     public const LIMIT = 5;
 
+    /**
+     * The app's name is self-reported and can be any length; the sidebar shows this much of it.
+     */
+    private const APP_NAME_LENGTH = 30;
+
     public function __construct(
         private readonly CallRepository $repository,
         private readonly CallFormatter $formatter,
@@ -55,7 +60,7 @@ class EntrySidebar
                         'action' => Html::encode($this->action($item)),
                     ]),
                     'linkHtml' => $this->linkHtml($item),
-                    'app' => (string)$this->formatter->appName($call),
+                    'viaHtml' => $this->viaHtml($call),
                 ];
             }
         }
@@ -87,6 +92,26 @@ class EntrySidebar
             ['restored', false] => Craft::t('mcp-activity', 'restored'),
             default => (string)($item['action'] ?? ''),
         };
+    }
+
+    /**
+     * "via" and the app's name, cut short with its full name in the title, or null when the call names no app.
+     *
+     * @param array<string, mixed> $call
+     */
+    private function viaHtml(array $call): ?string
+    {
+        $name = $this->formatter->appName($call);
+        // The name can be "0", which PHP treats as empty.
+        if ($name === null || $name === '') {
+            return null;
+        }
+        $isCut = mb_strlen($name) > self::APP_NAME_LENGTH;
+        $app = Html::tag('span', Html::encode($isCut ? mb_substr($name, 0, self::APP_NAME_LENGTH) . '…' : $name), [
+            'title' => $isCut ? $name : null,
+        ]);
+
+        return Craft::t('mcp-activity', 'via {app}', ['app' => $app]);
     }
 
     /**

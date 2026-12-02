@@ -55,6 +55,7 @@ return [
     'restored' => 'heeft dit item hersteld',
     'restored a draft' => 'heeft een concept hersteld',
     'revision' => 'revisie',
+    'via {app}' => 'via {app}',
     'saved' => 'heeft dit item opgeslagen',
     '{ms} ms' => '{ms} ms',
     '{user} {action}' => '{user} {action}',
