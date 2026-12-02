@@ -10,7 +10,7 @@
     {label: 'Tool'|t('mcp-activity'), value: call.capability},
     {label: 'Outcome'|t('mcp-activity'), value: outcomeLabel},
     {label: 'Error'|t('mcp-activity'), value: call.errorMessage},
-    {label: 'Duration'|t('mcp-activity'), value: call.durationMs is not null ? '{ms} ms'|t('mcp-activity', {ms: call.durationMs}) : null},
+    {label: 'Duration'|t('mcp-activity'), value: call.durationMs is not null ? '{ms} ms'|t('mcp-activity', {ms: call.durationMs}) : null, note: sharedLabel},
     {label: 'Arguments hash'|t('mcp-activity'), value: call.argumentsHash},
 ] %}
 
@@ -24,6 +24,7 @@
                         {{ row.html|raw }}
                     {%- elseif row.value is not same as(null) and row.value is not same as('') -%}
                         {{ row.value }}
+                        {%- if row.note ?? null %} <span class="light">({{ row.note }})</span>{% endif -%}
                     {%- else -%}
                         <span class="light">–</span>
                     {%- endif -%}
@@ -41,6 +42,9 @@
 {% endif %}
 
 <h2 style="margin-top: var(--xl);">{{ 'Elements'|t('mcp-activity') }}</h2>
+{% if sharedLabel %}
+    <p class="light">{{ sharedLabel }}</p>
+{% endif %}
 {% if elements is not empty %}
     <table class="data fullwidth">
         <thead>

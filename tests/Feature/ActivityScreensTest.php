@@ -377,3 +377,22 @@ it('names elements and users the viewer may not view only by type and ID', funct
         ->toContain("Entry #$revision->id")
         ->not->toContain('data-id="' . $entry->id . '"');
 });
+
+it('says when a call shares its elements and duration with the other calls of its request', function() {
+    $case = activityScreensCase();
+    $requestUid = StringHelper::UUID();
+    $batched = activityScreensCall(['requestUid' => $requestUid]);
+    // Rows of one request are written one by one; a second and third share the request's UID.
+    (new CallRepository())->save(['requestUid' => $requestUid, 'method' => 'tools/call', 'outcome' => 'success']);
+    (new CallRepository())->save(['requestUid' => $requestUid, 'method' => 'tools/call', 'outcome' => 'success']);
+    $single = activityScreensCall();
+    $case->actingAs(Mcp::admin());
+
+    $batchedHtml = $case->get("/admin/mcp-activity/$batched")->assertOk()->content;
+    Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
+    Craft::$app->getResponse()->detachBehavior(TemplateResponseBehavior::NAME);
+    $singleHtml = $case->get("/admin/mcp-activity/$single")->assertOk()->content;
+
+    expect(substr_count($batchedHtml, 'Shared by the 3 calls of this request'))->toBe(2)
+        ->and($singleHtml)->not->toContain('Shared by the');
+});

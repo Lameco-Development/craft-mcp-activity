@@ -7,6 +7,7 @@ use craft\db\Query;
 use craft\helpers\Db;
 use craft\helpers\Json;
 use DateTime;
+use yii\db\Expression;
 
 /**
  * Reads and writes logged MCP calls.
@@ -45,14 +46,21 @@ class CallRepository
     }
 
     /**
-     * The latest calls that touched an element, newest first, each with only the `elements` items about that element.
+     * The latest requests that touched an element, newest first, as one of their calls each, with only
+     * the `elements` items about that element.
+     *
+     * Every call of a batch stores the elements of the whole request, so a request counts once.
      *
      * @return list<array<string, mixed>>
      */
     public function forElement(int $canonicalId, int $limit = 25): array
     {
         $rows = $this->query()
-            ->where($this->elementCondition($canonicalId))
+            ->where(['id' => $this->query()
+                ->select(new Expression('MAX([[id]])'))
+                ->where($this->elementCondition($canonicalId))
+                ->groupBy('requestUid'),
+            ])
             ->orderBy(['dateCreated' => SORT_DESC, 'id' => SORT_DESC])
             ->limit($limit)
             ->all();
@@ -68,6 +76,14 @@ class CallRepository
 
             return $row;
         }, $rows);
+    }
+
+    /**
+     * How many calls the request made, counting those that logReads left out not at all.
+     */
+    public function countForRequest(string $requestUid): int
+    {
+        return (int)$this->query()->where(['requestUid' => $requestUid])->count();
     }
 
     /**

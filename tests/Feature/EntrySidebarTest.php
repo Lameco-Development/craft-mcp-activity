@@ -301,3 +301,27 @@ it('names a draft and a user the viewer may not view only by type and ID', funct
         ->not->toContain('Secret draft name')
         ->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
 });
+
+it('counts a request with several calls as one event before the limit of 25', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    // The oldest event is the 25th once the batch below counts once.
+    entrySidebarCall('2026-11-27 09:00', ['userLabel' => 'oldest-editor', 'elements' => [entrySidebarItem($entry)]]);
+    for ($i = 0; $i < 23; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
+    }
+    // Every call of a batch stores the elements of the whole request.
+    $requestUid = StringHelper::UUID();
+    for ($i = 0; $i < 3; $i++) {
+        entrySidebarCall('2026-11-28 12:00', ['requestUid' => $requestUid, 'userLabel' => 'batch-editor', 'elements' => [entrySidebarItem($entry)]]);
+    }
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/dl/div'));
+    expect($texts)->toHaveCount(25)
+        ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
+        ->and($texts[24])->toContain('oldest-editor');
+});

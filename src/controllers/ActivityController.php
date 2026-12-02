@@ -105,6 +105,8 @@ class ActivityController extends Controller
 
         $arguments = $call['arguments'] !== null ? Json::decode($call['arguments']) : null;
         $elements = $call['elements'] !== null ? Json::decode($call['elements']) : [];
+        // A batch's elements and duration belong to the whole HTTP request, so every call of it shows the same.
+        $requestCalls = $this->repository()->countForRequest((string)$call['requestUid']);
 
         return $this->asCpScreen()
             ->title(Craft::t('mcp-activity', 'MCP call {id}', ['id' => $id]))
@@ -118,6 +120,9 @@ class ActivityController extends Controller
                 'outcomeLabel' => $this->outcomeLabel($call['outcome']),
                 'argumentsJson' => $arguments !== null
                     ? Json::encode($arguments, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                    : null,
+                'sharedLabel' => $requestCalls > 1
+                    ? Craft::t('mcp-activity', 'Shared by the {count} calls of this request', ['count' => $requestCalls])
                     : null,
                 'elements' => array_map(fn(array $item) => $this->elementDetails($item), is_array($elements) ? $elements : []),
             ]);
