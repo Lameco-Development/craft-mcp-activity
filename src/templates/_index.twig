@@ -73,9 +73,13 @@
         let initialSearch = filters.search;
         delete filters.search;
 
-        // The search box writes its term to the URL after the page loaded, so it is read again on submit.
+        // The admin table writes its search term to the URL only after a 500 ms debounce, so the live
+        // search box is read first; the URL is the fallback when the box is not there.
         document.getElementById('mcp-activity-filters').addEventListener('submit', (event) => {
-            const search = new URL(window.location.href).searchParams.get('search') || '';
+            const searchBox = document.querySelector('#mcp-activity-table .toolbar .search input.text');
+            const search = searchBox
+                ? searchBox.value.trim()
+                : (new URL(window.location.href).searchParams.get('search') || '');
             const input = event.target.querySelector('input[type="hidden"][name="search"]');
             if (search) {
                 input.value = search;

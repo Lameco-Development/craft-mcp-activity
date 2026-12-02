@@ -322,3 +322,26 @@ it('filters on the app name a row shows when the app gave no client label', func
         ->and(array_column($rows, 'id'))->toBe([$fallback])
         ->and($rows[0]['app'] ?? null)->toBe('cursor-ide (reported by the app)');
 });
+
+it('shows and filters an app that calls itself "0" by that name', function() {
+    $case = activityScreensCase();
+    $zero = activityScreensCall(['clientLabel' => '0', 'clientInfoName' => 'cursor-ide']);
+    activityScreensCall(['clientLabel' => 'Claude']);
+    $case->actingAs(Mcp::admin());
+
+    $rows = activityScreensTableData(['client' => '0'])->json()->json('data');
+
+    expect(array_column($rows, 'id'))->toBe([$zero])
+        ->and($rows[0]['app'] ?? null)->toBe('0 (reported by the app)');
+});
+
+it('matches a stored app label with surrounding spaces by its exact option value', function() {
+    $case = activityScreensCase();
+    $spaced = activityScreensCall(['clientLabel' => ' spaced ']);
+    activityScreensCall(['clientLabel' => 'spaced']);
+    $case->actingAs(Mcp::admin());
+
+    $rows = activityScreensTableData(['client' => ' spaced '])->json()->json('data');
+
+    expect(array_column($rows, 'id'))->toBe([$spaced]);
+});

@@ -137,7 +137,9 @@ class ActivityController extends Controller
         $values = [];
         foreach (self::FILTERS as $name) {
             $value = $this->request->getQueryParam($name);
-            $values[$name] = is_scalar($value) ? trim((string)$value) : '';
+            $value = is_scalar($value) ? (string)$value : '';
+            // The app filter matches a stored label exactly, surrounding whitespace included.
+            $values[$name] = $name === 'client' ? $value : trim($value);
         }
 
         return $values;
@@ -232,7 +234,7 @@ class ActivityController extends Controller
             'title' => $this->formatDate($row['dateCreated']),
             'url' => UrlHelper::cpUrl('mcp-activity/' . $row['id']),
             'user' => Html::encode((string)$row['userLabel']),
-            'app' => Html::encode($this->reportedLabel($row['clientLabel'] ?: $row['clientInfoName'])),
+            'app' => Html::encode($this->reportedLabel($row['clientLabel'] !== null && $row['clientLabel'] !== '' ? $row['clientLabel'] : $row['clientInfoName'])),
             'method' => Html::encode($row['method']),
             'capability' => Html::encode((string)$row['capability']),
             'outcome' => Html::encode($this->outcomeLabel($row['outcome'])),
