@@ -451,19 +451,25 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     expect($links)->toBe(['revisie', 'concept']);
 });
 
-it('shows the app name, also an app called "0", in a block that wraps long names', function() {
+it('shows the app name, also an app called "0", on a line that lets one long unbroken name wrap', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     $user = entrySidebarUser($section, true);
+    $longName = str_repeat('x', 120);
+    entrySidebarCall('2026-11-28 09:00', ['clientLabel' => $longName, 'elements' => [entrySidebarItem($entry)]]);
     entrySidebarCall('2026-11-28 10:00', ['clientLabel' => '0', 'elements' => [entrySidebarItem($entry)]]);
 
     entrySidebarCase()->actingAs($user);
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    // Self-reported names can be one long unbroken string; Craft's break-word utility keeps them inside the sidebar.
-    $apps = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/ul/li/div[contains(concat(" ", @class, " "), " break-word ")]'));
-    expect($apps)->toBe(['0']);
+    // A fieldset is at least as wide as its min-content, which break-word (word-wrap) does not lower;
+    // overflow-wrap:anywhere does, so a 120-character name cannot widen the panel past the sidebar.
+    $apps = array_map(
+        fn(DOMElement $node) => trim($node->textContent),
+        entrySidebarNodes($panel, './/ul/li/div[contains(translate(@style, " ", ""), "overflow-wrap:anywhere")]'),
+    );
+    expect($apps)->toBe(['0', $longName]);
 });
 
 it('hides the panel while Craft\'s MCP server is off', function() {

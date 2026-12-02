@@ -18,8 +18,10 @@
                             </span>
                         </div>
                         {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
-                        {# The name is self-reported: it can be "0" (false in Twig) or one long unbroken string. #}
-                        {% if event.app is not same as('') %}<div class="smalltext light break-word">{{ event.app }}</div>{% endif %}
+                        {# The name is self-reported: it can be "0" (false in Twig) or one long unbroken string. A fieldset is
+                           never narrower than its min-content, which Craft's break-word (word-wrap) leaves as wide as the
+                           whole name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
+                        {% if event.app is not same as('') %}<div class="smalltext light" style="overflow-wrap:anywhere">{{ event.app }}</div>{% endif %}
                     </li>
                 {% endfor %}
             </ul>
