@@ -47,7 +47,10 @@ function entrySidebarCase(): TestCase
     return $proxy->target;
 }
 
-function entrySidebarSection(): Section
+/**
+ * @param list<int>|null $siteIds The sites the section is on; the primary site by default.
+ */
+function entrySidebarSection(?array $siteIds = null): Section
 {
     $entries = Craft::$app->getEntries();
     $type = new EntryType(['name' => 'ES page', 'handle' => 'esPage']);
@@ -58,11 +61,11 @@ function entrySidebarSection(): Section
         'type' => Section::TYPE_CHANNEL,
         'enableVersioning' => true,
     ]);
-    $section->setSiteSettings([new Section_SiteSettings([
-        'siteId' => Craft::$app->getSites()->getPrimarySite()->id,
+    $section->setSiteSettings(array_map(fn(int $siteId) => new Section_SiteSettings([
+        'siteId' => $siteId,
         'enabledByDefault' => true,
         'hasUrls' => false,
-    ])]);
+    ]), $siteIds ?? [Craft::$app->getSites()->getPrimarySite()->id]));
     $section->setEntryTypes([$type]);
     expect($entries->saveSection($section))->toBeTrue();
 
@@ -79,8 +82,10 @@ function entrySidebarEntry(Section $section, string $title = 'Opening hours'): E
 
 /**
  * A user who may edit the section's entries, with or without the Access MCP Activity permission.
+ *
+ * @param list<string> $extraPermissions
  */
-function entrySidebarUser(Section $section, bool $mcpActivity): User
+function entrySidebarUser(Section $section, bool $mcpActivity, array $extraPermissions = []): User
 {
     $user = UserFactory::factory()->set('active', true)->create();
     // Craft keeps its list of known permissions after a test's rollback and silently drops
@@ -90,7 +95,7 @@ function entrySidebarUser(Section $section, bool $mcpActivity): User
     if ($mcpActivity) {
         $permissions[] = 'accessPlugin-mcp-activity';
     }
-    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, $permissions);
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, [...$permissions, ...$extraPermissions]);
 
     return $user;
 }
@@ -595,6 +600,65 @@ it('counts every call of a run once when a call is logged while the panel reads'
     );
     expect($rows)->toBe(["editor edited a draft\u{00A0}(30×)"]);
 });
+
+it('keeps edits to one draft on two sites in separate rows, each linking to its own site', function() {
+    $sites = Craft::$app->getSites();
+    $primary = $sites->getPrimarySite();
+    $second = new craft\models\Site([
+        'groupId' => $primary->groupId,
+        'name' => 'ES second',
+        'handle' => 'esSecond',
+        'language' => 'nl',
+        'hasUrls' => false,
+    ]);
+    expect($sites->saveSite($second))->toBeTrue();
+    // Craft keeps its sites, and whether there are several, in memory past the test's rollback, so the site goes
+    // before the next test and both are read again.
+    try {
+        Craft::$app->getIsMultiSite(true);
+        Craft::$app->getIsMultiSite(true, true);
+        $links = entrySidebarTwoSiteDraftLinks($primary, $second);
+    } finally {
+        $sites->deleteSite($second);
+        Craft::$app->getIsMultiSite(true);
+        Craft::$app->getIsMultiSite(true, true);
+    }
+
+    expect($links[0])->toBe([$links['expected'][0]])
+        ->and($links[1])->toBe([$links['expected'][1]])
+        ->and($links[0])->not->toBe($links[1]);
+});
+
+/**
+ * The links of the panel's rows after consecutive edits to one draft on two sites, and the draft's edit URLs on
+ * the second and the first site.
+ *
+ * @return array<int|string, list<string>>
+ */
+function entrySidebarTwoSiteDraftLinks(craft\models\Site $primary, craft\models\Site $second): array
+{
+    $section = entrySidebarSection([$primary->id, $second->id]);
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true, ["editSite:$primary->uid", "editSite:$second->uid"]);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    $secondDraft = Entry::find()->drafts()->id($draft->id)->siteId($second->id)->status(null)->one();
+    expect($secondDraft)->not->toBeNull();
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    entrySidebarCall('2026-11-28 10:05', ['elements' => [entrySidebarItem($secondDraft, ['draftId' => $draft->draftId])]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $links = array_map(
+        fn(DOMElement $event) => array_map(fn(DOMElement $a) => $a->getAttribute('href'), entrySidebarNodes($event, './/a')),
+        entrySidebarNodes($panel, './/tr[td]'),
+    );
+    expect($links)->toHaveCount(2);
+    $links['expected'] = [(string)$secondDraft->getCpEditUrl(), (string)$draft->getCpEditUrl()];
+
+    return $links;
+}
 
 it('hides the panel while Craft\'s MCP server is off', function() {
     $section = entrySidebarSection();

@@ -131,7 +131,8 @@ class EntrySidebar
     }
 
     /**
-     * What makes two events the same row: the day, the user, the action, the app and the draft or revision.
+     * What makes two events the same row: the day, the user, the action, the app and the draft or revision, with
+     * its site: the draft's or revision's link opens it on that site.
      *
      * @param array<string, mixed> $call
      * @param array<string, mixed> $item
@@ -145,6 +146,7 @@ class EntrySidebar
             (string)($item['action'] ?? ''),
             ($item['draftId'] ?? null) !== null ? (int)$item['elementId'] : null,
             ($item['revisionId'] ?? null) !== null ? (int)$item['revisionId'] : null,
+            ($item['draftId'] ?? null) !== null || ($item['revisionId'] ?? null) !== null ? (int)($item['siteId'] ?? 0) : null,
             $this->formatter->appName($call),
         ];
     }
