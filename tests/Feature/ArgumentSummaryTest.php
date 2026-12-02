@@ -4,16 +4,69 @@ use lameco\mcpactivity\log\ArgumentSummary;
 
 it('keeps identifiers, numbers and booleans', function() {
     expect((new ArgumentSummary())->summarize([
-        'id' => 12, 'uid' => 'a1b2…', 'sectionHandle' => 'news', 'type' => 'entry', 'siteId' => 1, 'enabled' => true,
-    ]))->toBe(['id' => 12, 'uid' => 'a1b2…', 'sectionHandle' => 'news', 'type' => 'entry', 'siteId' => 1, 'enabled' => true]);
+        'id' => 12, 'uid' => '5f0c8a2e-3b1d-4c6a-9e7f-0a1b2c3d4e5f', 'sectionHandle' => 'news', 'type' => 'entry', 'siteId' => 1, 'enabled' => true,
+    ]))->toBe(['id' => 12, 'uid' => '5f0c8a2e-3b1d-4c6a-9e7f-0a1b2c3d4e5f', 'sectionHandle' => 'news', 'type' => 'entry', 'siteId' => 1, 'enabled' => true]);
 });
 
 it('keeps every identifier kind and the items of an identifier list', function() {
     $arguments = [
-        'entryId' => 'x', 'relatedIds' => ['a', 'b'], 'ownerUid' => 'u', 'handle' => 'blog', 'elementType' => 'craft\elements\Entry',
+        'entryId' => '42', 'relatedIds' => [1, '2'], 'ownerUid' => 'A1B2C3D4-E5F6-4789-8ABC-DEF012345678', 'handle' => 'blog',
+        'fieldhandle' => 'body_text', 'elementType' => 'craft\elements\Entry',
         'operation' => 'update', 'mode' => 'draft', 'status' => 'live', 'ratio' => 1.5, 'parent' => null,
     ];
     expect((new ArgumentSummary())->summarize($arguments))->toBe($arguments);
+});
+
+it('summarizes a string under an identifier key unless it is a real identifier', function() {
+    $text = 'Please rewrite the intro paragraph';
+
+    expect((new ArgumentSummary())->summarize([
+        'fields' => ['operation' => $text],
+        'siteId' => '192.0.2.10',
+        'entryId' => 'x',
+        'uid' => 'a1b2',
+        'sectionHandle' => 'news letter',
+        'handle' => str_repeat('a', 65),
+        'status' => 'live now!',
+    ]))->toBe([
+        'fields' => ['operation' => ['length' => mb_strlen($text)]],
+        'siteId' => ['length' => 10],
+        'entryId' => ['length' => 1],
+        'uid' => ['length' => 4],
+        'sectionHandle' => ['length' => 11],
+        'handle' => ['length' => 65],
+        'status' => ['length' => 9],
+    ]);
+});
+
+it('passes identifier status only to the direct items of a scalar list', function() {
+    expect((new ArgumentSummary())->summarize([
+        'entryIds' => [1, '2'],
+        'relatedIds' => [['text']],
+        'elementIds' => ['7' => 'body text'],
+        'ownerIds' => ['3', ['nested' => '4']],
+    ]))->toBe([
+        'entryIds' => [1, '2'],
+        'relatedIds' => [[['length' => 4]]],
+        'elementIds' => [7 => ['length' => 9]],
+        'ownerIds' => [['length' => 1], ['nested' => ['length' => 1]]],
+    ]);
+});
+
+it('marks non-finite numbers so the summary stays encodable', function() {
+    $summary = (new ArgumentSummary())->summarize(json_decode('{"a":1e400,"b":-1e400,"n":2}', true));
+
+    expect($summary)->toBe(['a' => ['nonFinite' => true], 'b' => ['nonFinite' => true], 'n' => 2])
+        ->and(json_encode($summary, JSON_THROW_ON_ERROR))->toBeString();
+});
+
+it('reports arguments nested beyond what JSON can encode as unencodable', function() {
+    $deep = 'leaf';
+    for ($i = 0; $i < 600; $i++) {
+        $deep = ['x' => $deep];
+    }
+
+    expect((new ArgumentSummary())->summarize(['a' => $deep]))->toBe(['unencodable' => true]);
 });
 
 it('replaces other strings with their length', function() {
@@ -64,7 +117,7 @@ it('handles missing, list and deeply nested arguments within the size cap', func
     for ($i = 0; $i < 2000; $i++) {
         $manyKeys["field$i"] = $i;
     }
-    expect(strlen(json_encode($summary->summarize($manyKeys), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)))->toBeLessThanOrEqual(8192);
+    expect($summary->summarize($manyKeys))->toBe(['truncated' => true]);
 });
 
 it('hashes with the security key', function() {
@@ -89,4 +142,27 @@ it('hashes the same arguments the same regardless of key order', function() {
     expect($s->hash(['b' => 1, 'a' => ['y' => 2, 'x' => 3]]))->toBe($s->hash(['a' => ['x' => 3, 'y' => 2], 'b' => 1]))
         ->and($s->hash(['list' => [1, 2]]))->not->toBe($s->hash(['list' => [2, 1]]))
         ->and($s->hash(['a' => 'b']))->not->toBe($s->hash(['a' => 'c']));
+});
+
+it('hashes non-finite numbers distinctly and never hashes an empty encoding', function() {
+    $s = new ArgumentSummary();
+    $empty = hash_hmac('sha256', '', Craft::$app->getConfig()->getGeneral()->securityKey);
+
+    $inf = $s->hash(['a' => INF]);
+    $negInf = $s->hash(['b' => -INF]);
+
+    expect($inf)->toMatch('/^[0-9a-f]{64}$/')
+        ->and($inf)->not->toBe($negInf)
+        ->and($inf)->not->toBe($empty)
+        ->and($negInf)->not->toBe($empty)
+        ->and($inf)->not->toBe($s->hash(['a' => NAN]));
+});
+
+it('returns no hash for arguments that cannot be encoded', function() {
+    $deep = 'leaf';
+    for ($i = 0; $i < 600; $i++) {
+        $deep = ['x' => $deep];
+    }
+
+    expect((new ArgumentSummary())->hash(['a' => $deep]))->toBeNull();
 });
