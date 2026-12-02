@@ -124,7 +124,7 @@ class ActivityController extends Controller
                 'sharedLabel' => $requestCalls > 1
                     ? Craft::t('mcp-activity', 'Shared by the {count} calls of this request', ['count' => $requestCalls])
                     : null,
-                'elements' => array_map(fn(array $item) => $this->elementDetails($item), is_array($elements) ? $elements : []),
+                'elementGroups' => $this->elementGroups(is_array($elements) ? $elements : []),
             ]);
     }
 
@@ -262,6 +262,31 @@ class ActivityController extends Controller
             'protocolError' => Craft::t('mcp-activity', 'Protocol error'),
             default => $outcome,
         };
+    }
+
+    /**
+     * The elements without an owner first, then each owner's nested elements under the owner's chip.
+     *
+     * @param array<mixed> $items
+     * @return list<array{ownerHtml: ?string, elements: list<array<string, mixed>>}>
+     */
+    private function elementGroups(array $items): array
+    {
+        $groups = ['' => ['ownerHtml' => null, 'elements' => []]];
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $ownerId = isset($item['ownerId']) ? (int)$item['ownerId'] : null;
+            $key = (string)$ownerId;
+            if ($ownerId !== null && !isset($groups[$key])) {
+                $siteId = isset($item['siteId']) ? (int)$item['siteId'] : null;
+                $groups[$key] = ['ownerHtml' => $this->formatter()->ownerHtml($ownerId, $siteId), 'elements' => []];
+            }
+            $groups[$key]['elements'][] = $this->elementDetails($item);
+        }
+
+        return array_values(array_filter($groups, fn(array $group) => $group['elements'] !== []));
     }
 
     /**

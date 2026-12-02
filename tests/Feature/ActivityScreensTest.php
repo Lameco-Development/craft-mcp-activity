@@ -396,3 +396,39 @@ it('says when a call shares its elements and duration with the other calls of it
     expect(substr_count($batchedHtml, 'Shared by the 3 calls of this request'))->toBe(2)
         ->and($singleHtml)->not->toContain('Shared by the');
 });
+
+it('lists nested elements under their owner', function() {
+    $case = activityScreensCase();
+    $owner = activityScreensEntry();
+    $nested = new Entry(['sectionId' => $owner->sectionId, 'typeId' => $owner->typeId, 'title' => 'Nested block']);
+    expect(Craft::$app->getElements()->saveElement($nested))->toBeTrue();
+    $orphan = new Entry(['sectionId' => $owner->sectionId, 'typeId' => $owner->typeId, 'title' => 'Orphan block']);
+    expect(Craft::$app->getElements()->saveElement($orphan))->toBeTrue();
+    $item = fn(Entry $entry, ?int $ownerId) => ['elementId' => $entry->id, 'canonicalId' => $entry->id, 'draftId' => null, 'ownerId' => $ownerId, 'siteId' => $entry->siteId, 'type' => Entry::class, 'action' => 'saved', 'revisionId' => null];
+    $id = activityScreensCall(['elements' => [$item($nested, $owner->id), $item($owner, null), $item($orphan, 999999)]]);
+    $case->actingAs(Mcp::admin());
+
+    $document = new DOMDocument();
+    @$document->loadHTML('<?xml encoding="utf-8">' . $case->get("/admin/mcp-activity/$id")->assertOk()->content);
+    $xpath = new DOMXPath($document);
+    $groups = [];
+    foreach ($xpath->query('//table[thead/tr/th]/tbody') as $tbody) {
+        $heading = $xpath->query('./tr/th[@scope="rowgroup"]', $tbody)->item(0);
+        $ids = [];
+        foreach ($xpath->query('./tr/td[2]//*[@data-id]', $tbody) as $chip) {
+            $ids[] = (int)$chip->getAttribute('data-id');
+        }
+        $groups[] = [
+            'owner' => $heading === null ? null : (int)($xpath->query('.//*[@data-id]', $heading)->item(0)?->getAttribute('data-id') ?? 0),
+            'ownerText' => $heading === null ? null : preg_replace('/\s+/', ' ', trim($heading->textContent)),
+            'elements' => $ids,
+        ];
+    }
+
+    expect($groups)->toHaveCount(3)
+        ->and($groups[0])->toMatchArray(['owner' => null, 'elements' => [$owner->id]])
+        ->and($groups[1])->toMatchArray(['owner' => $owner->id, 'elements' => [$nested->id]])
+        ->and($groups[2]['owner'])->toBe(0)
+        ->and($groups[2]['ownerText'])->toContain('999999')->toContain('no longer exists')
+        ->and($groups[2]['elements'])->toBe([$orphan->id]);
+});

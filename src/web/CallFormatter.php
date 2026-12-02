@@ -99,6 +99,22 @@ class CallFormatter
         ]));
     }
 
+    /**
+     * An owner's chip; the item stores only the owner's ID, and a nested entry's owner can be of any element type.
+     */
+    public function ownerHtml(int $id, ?int $siteId): string
+    {
+        $type = Craft::$app->getElements()->getElementTypeById($id);
+        if ($type === null) {
+            return Html::encode(Craft::t('mcp-activity', '{type} {id} (no longer exists)', [
+                'type' => Craft::t('app', 'Element'),
+                'id' => $id,
+            ]));
+        }
+
+        return $this->elementHtml($type, $id, $siteId);
+    }
+
     private function canView(ElementInterface $element): bool
     {
         $viewer = Craft::$app->getUser()->getIdentity();

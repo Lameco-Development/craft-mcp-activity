@@ -45,7 +45,7 @@
 {% if sharedLabel %}
     <p class="light">{{ sharedLabel }}</p>
 {% endif %}
-{% if elements is not empty %}
+{% if elementGroups is not empty %}
     <table class="data fullwidth">
         <thead>
             <tr>
@@ -56,17 +56,24 @@
                 <th scope="col">{{ 'Site'|t('mcp-activity') }}</th>
             </tr>
         </thead>
-        <tbody>
-            {% for element in elements %}
-                <tr>
-                    <td>{{ element.action }}</td>
-                    <td>{{ element.elementHtml|raw }}</td>
-                    <td>{{ element.draftHtml ? element.draftHtml|raw : '–' }}</td>
-                    <td>{{ element.revisionHtml ? element.revisionHtml|raw : '–' }}</td>
-                    <td>{{ element.site ?? '–' }}</td>
-                </tr>
-            {% endfor %}
-        </tbody>
+        {% for group in elementGroups %}
+            <tbody>
+                {% if group.ownerHtml is not null %}
+                    <tr>
+                        <th scope="rowgroup" colspan="5">{{ 'Nested in {owner}'|t('mcp-activity', {owner: group.ownerHtml})|raw }}</th>
+                    </tr>
+                {% endif %}
+                {% for element in group.elements %}
+                    <tr>
+                        <td>{{ element.action }}</td>
+                        <td>{{ element.elementHtml|raw }}</td>
+                        <td>{{ element.draftHtml ? element.draftHtml|raw : '–' }}</td>
+                        <td>{{ element.revisionHtml ? element.revisionHtml|raw : '–' }}</td>
+                        <td>{{ element.site ?? '–' }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        {% endfor %}
     </table>
 {% else %}
     <p class="light">{{ 'This call changed no elements.'|t('mcp-activity') }}</p>
