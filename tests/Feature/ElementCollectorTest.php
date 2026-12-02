@@ -3,6 +3,7 @@
 use craft\db\Table;
 use craft\elements\Entry;
 use craft\enums\PropagationMethod;
+use craft\events\ElementEvent;
 use craft\fieldlayoutelements\CustomField;
 use craft\fields\Matrix;
 use craft\helpers\Db;
@@ -13,6 +14,8 @@ use craft\models\FieldLayoutTab;
 use craft\models\Section;
 use craft\models\Section_SiteSettings;
 use craft\models\Site;
+use craft\services\Drafts;
+use craft\services\Elements;
 use lameco\mcpactivity\log\ElementCollector;
 
 /**
@@ -32,6 +35,10 @@ function elementCollectorContent(): array
         'baseUrl' => '@web/nl',
     ]);
     expect($sites->saveSite($secondSite))->toBeTrue();
+    // Element queries filter by site only while getIsMultiSite(false, true) is true, which Craft
+    // memoizes per process and saveSite() does not refresh (Sites::refreshSites() refreshes only
+    // the flag without trashed sites). Any earlier query in the run leaves it false.
+    Craft::$app->getIsMultiSite(true, true);
 
     $entries = Craft::$app->getEntries();
     $blockType = new EntryType(['name' => 'EC block', 'handle' => 'ecBlock']);
@@ -243,6 +250,51 @@ it('records no deletion for the nested entries of an applied draft', function() 
         ->and(array_column($items, 'action'))->not->toContain('deleted');
 });
 
+it('records no deletion for entries nested below the blocks of an applied draft', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entries = Craft::$app->getEntries();
+    $innerType = new EntryType(['name' => 'EC inner', 'handle' => 'ecInner']);
+    expect($entries->saveEntryType($innerType))->toBeTrue();
+    $inner = new Matrix(['name' => 'EC inner blocks', 'handle' => 'ecInnerBlocks']);
+    $inner->setEntryTypes([$innerType]);
+    expect(Craft::$app->getFields()->saveField($inner))->toBeTrue();
+    $blockType = $entries->getEntryTypeByHandle('ecBlock');
+    $layout = new FieldLayout(['type' => Entry::class]);
+    $layout->setTabs([new FieldLayoutTab([
+        'name' => 'Content',
+        'layout' => $layout,
+        'elements' => [new CustomField($inner)],
+    ])]);
+    $blockType->setFieldLayout($layout);
+    expect($entries->saveEntryType($blockType))->toBeTrue();
+
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->setFieldValue('ecBlocks', [
+        'entries' => ['new1' => [
+            'type' => 'ecBlock',
+            'title' => 'Block',
+            'enabled' => true,
+            'fields' => ['ecInnerBlocks' => [
+                'entries' => ['new1' => ['type' => 'ecInner', 'title' => 'Inner', 'enabled' => true]],
+                'sortOrder' => ['new1'],
+            ]],
+        ]],
+        'sortOrder' => ['new1'],
+    ]);
+    expect(Craft::$app->getElements()->saveElement($draft))->toBeTrue();
+    $draftBlockId = Entry::find()->ownerId($draft->id)->field('ecBlocks')->status(null)->ids()[0];
+    expect(Entry::find()->ownerId($draftBlockId)->field('ecInnerBlocks')->status(null)->ids())->toHaveCount(1);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $items = $collector->stop();
+
+    expect(array_column($items, 'action'))->not->toContain('deleted');
+});
+
 it('records deleted and restored entries', function() {
     ['section' => $section] = elementCollectorContent();
     $entry = elementCollectorEntry($section);
@@ -340,4 +392,72 @@ it('marks only the note of the apply that generated it', function() {
     $collector->stop();
 
     expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});
+
+it('keeps marking an apply while a hook before it saves another entry', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $other = elementCollectorEntry($section, 'Other');
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    elementCollectorAgeRevisions($other);
+    $collector = new ElementCollector();
+    // Its save starts a bulk operation outside the apply's transaction.
+    $saveOther = function() use ($other) {
+        expect(Craft::$app->getElements()->saveElement($other))->toBeTrue();
+    };
+
+    $collector->start('Claude');
+    // Registered after the collector, so it runs between the collector and the apply itself.
+    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $saveOther);
+    try {
+        Craft::$app->getDrafts()->applyDraft($draft);
+    } finally {
+        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $saveOther);
+    }
+    $items = $collector->stop();
+
+    expect(array_column($items, 'elementId'))->toContain($other->id)
+        ->and(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)');
+});
+
+it('marks the notes of a draft applied while applying another', function() {
+    ['section' => $section] = elementCollectorContent();
+    $outerEntry = elementCollectorEntry($section, 'Outer');
+    $innerEntry = elementCollectorEntry($section, 'Inner');
+    $outerDraft = Craft::$app->getDrafts()->createDraft($outerEntry, 1);
+    $outerDraft->title = 'Outer changed';
+    Craft::$app->getElements()->saveElement($outerDraft);
+    $innerDraft = Craft::$app->getDrafts()->createDraft($innerEntry, 1);
+    $innerDraft->title = 'Inner changed';
+    Craft::$app->getElements()->saveElement($innerDraft);
+    elementCollectorAgeRevisions($outerEntry);
+    elementCollectorAgeRevisions($innerEntry);
+    $collector = new ElementCollector();
+    $applied = false;
+    // A save hook that applies another entry's draft before the outer revision is created.
+    $applyInner = function(ElementEvent $event) use ($outerDraft, $innerDraft, &$applied) {
+        if (!$applied && $event->element->duplicateOf === $outerDraft) {
+            $applied = true;
+            Craft::$app->getDrafts()->applyDraft($innerDraft);
+        }
+    };
+
+    $collector->start('Claude');
+    Craft::$app->getElements()->on(Elements::EVENT_BEFORE_SAVE_ELEMENT, $applyInner);
+    try {
+        Craft::$app->getDrafts()->applyDraft($outerDraft);
+    } finally {
+        Craft::$app->getElements()->off(Elements::EVENT_BEFORE_SAVE_ELEMENT, $applyInner);
+    }
+    $collector->stop();
+
+    expect($applied)->toBeTrue()
+        ->and(elementCollectorRefetch($innerEntry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)')
+        ->and(elementCollectorRefetch($outerEntry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)');
 });
