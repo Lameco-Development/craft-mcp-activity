@@ -3,14 +3,18 @@
 namespace lameco\mcpactivity;
 
 use Craft;
+use craft\base\Element;
 use craft\base\Model;
 use craft\base\Plugin as BasePlugin;
+use craft\elements\Entry;
+use craft\events\DefineHtmlEvent;
 use craft\events\RegisterUrlRulesEvent;
 use craft\services\Gc;
 use craft\web\UrlManager;
 use lameco\mcpactivity\log\ActivityFilter;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\models\Settings;
+use lameco\mcpactivity\web\EntrySidebar;
 use yii\base\Event;
 
 /**
@@ -46,6 +50,20 @@ class Plugin extends BasePlugin
         Event::on(UrlManager::class, UrlManager::EVENT_REGISTER_CP_URL_RULES, function(RegisterUrlRulesEvent $event) {
             $event->rules['mcp-activity'] = 'mcp-activity/activity/index';
             $event->rules['mcp-activity/<id:\\d+>'] = 'mcp-activity/activity/view';
+        });
+
+        Event::on(Entry::class, Element::EVENT_DEFINE_SIDEBAR_HTML, function(DefineHtmlEvent $event) {
+            /** @var Entry $entry */
+            $entry = $event->sender;
+
+            // The panel is extra information; failing to render it must not break editing the entry.
+            try {
+                if ($entry->id !== null && Craft::$app->getUser()->checkPermission(self::PERMISSION_ACCESS)) {
+                    $event->html .= Craft::$container->get(EntrySidebar::class)->html($entry);
+                }
+            } catch (\Throwable $e) {
+                Craft::error('Rendering the MCP activity sidebar failed: ' . $e->getMessage(), 'mcp-activity');
+            }
         });
     }
 

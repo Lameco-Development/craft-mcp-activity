@@ -3,10 +3,8 @@
 namespace lameco\mcpactivity\controllers;
 
 use Craft;
-use craft\base\ElementInterface;
 use craft\db\Query;
 use craft\helpers\AdminTable;
-use craft\helpers\Cp;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Db;
 use craft\helpers\Html;
@@ -17,6 +15,7 @@ use DateTime;
 use DateTimeZone;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\Plugin;
+use lameco\mcpactivity\web\CallFormatter;
 use yii\db\Expression;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
@@ -113,9 +112,9 @@ class ActivityController extends Controller
             ->contentTemplate('mcp-activity/_view', [
                 'call' => $call,
                 'date' => $this->formatDate($call['dateCreated']),
-                'userHtml' => $this->userHtml($call),
-                'appLabel' => $this->reportedLabel($call['clientLabel']),
-                'clientInfoLabel' => $this->reportedLabel(trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion'])),
+                'userHtml' => $this->formatter()->userHtml($call),
+                'appLabel' => $this->formatter()->reportedLabel($call['clientLabel']),
+                'clientInfoLabel' => $this->formatter()->reportedLabel(trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion'])),
                 'outcomeLabel' => $this->outcomeLabel($call['outcome']),
                 'argumentsJson' => $arguments !== null
                     ? Json::encode($arguments, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
@@ -127,6 +126,11 @@ class ActivityController extends Controller
     private function repository(): CallRepository
     {
         return Craft::$container->get(CallRepository::class);
+    }
+
+    private function formatter(): CallFormatter
+    {
+        return Craft::$container->get(CallFormatter::class);
     }
 
     /**
@@ -170,12 +174,7 @@ class ActivityController extends Controller
             $query->andWhere(['<', 'dateCreated', Db::prepareDateForDb($to->modify('+1 day'))]);
         }
         if ($filters['elementId'] !== '') {
-            $elementId = (int)$filters['elementId'];
-            $queryBuilder = Craft::$app->getDb()->getQueryBuilder();
-            $query->andWhere(['or',
-                $queryBuilder->jsonContains('[[elements]]', [['elementId' => $elementId]]),
-                $queryBuilder->jsonContains('[[elements]]', [['canonicalId' => $elementId]]),
-            ]);
+            $query->andWhere($this->repository()->elementCondition((int)$filters['elementId']));
         }
         if ($filters['search'] !== '') {
             $like = Craft::$app->getDb()->getIsPgsql() ? 'ilike' : 'like';
@@ -234,7 +233,7 @@ class ActivityController extends Controller
             'title' => $this->formatDate($row['dateCreated']),
             'url' => UrlHelper::cpUrl('mcp-activity/' . $row['id']),
             'user' => Html::encode((string)$row['userLabel']),
-            'app' => Html::encode($this->reportedLabel($row['clientLabel'] !== null && $row['clientLabel'] !== '' ? $row['clientLabel'] : $row['clientInfoName'])),
+            'app' => Html::encode($this->formatter()->reportedLabel($this->formatter()->appName($row))),
             'method' => Html::encode($row['method']),
             'capability' => Html::encode((string)$row['capability']),
             'outcome' => Html::encode($this->outcomeLabel($row['outcome'])),
@@ -250,18 +249,6 @@ class ActivityController extends Controller
         return $date !== false ? Craft::$app->getFormatter()->asDatetime($date, 'short') : $value;
     }
 
-    /**
-     * App names are self-reported: anyone can register an OAuth client under any name, and clients send their own clientInfo.
-     */
-    private function reportedLabel(?string $name): string
-    {
-        if ($name === null || $name === '') {
-            return '';
-        }
-
-        return Craft::t('mcp-activity', '{name} (reported by the app)', ['name' => $name]);
-    }
-
     private function outcomeLabel(string $outcome): string
     {
         return match ($outcome) {
@@ -270,18 +257,6 @@ class ActivityController extends Controller
             'protocolError' => Craft::t('mcp-activity', 'Protocol error'),
             default => $outcome,
         };
-    }
-
-    /**
-     * @param array<string, mixed> $call
-     */
-    private function userHtml(array $call): string
-    {
-        $user = $call['userId'] !== null ? Craft::$app->getUsers()->getUserById((int)$call['userId']) : null;
-
-        return $user !== null
-            ? Cp::elementChipHtml($user, ['hyperlink' => true])
-            : Html::encode((string)$call['userLabel']);
     }
 
     /**
@@ -303,29 +278,10 @@ class ActivityController extends Controller
                 'restored' => Craft::t('mcp-activity', 'Restored'),
                 default => (string)($item['action'] ?? ''),
             },
-            'elementHtml' => $this->elementHtml($type, $canonicalId, $siteId),
-            'draftHtml' => $isDraft ? $this->elementHtml($type, $elementId, $siteId) : null,
-            'revisionHtml' => ($item['revisionId'] ?? null) !== null ? $this->elementHtml($type, (int)$item['revisionId'], $siteId) : null,
+            'elementHtml' => $this->formatter()->elementHtml($type, $canonicalId, $siteId),
+            'draftHtml' => $isDraft ? $this->formatter()->elementHtml($type, $elementId, $siteId) : null,
+            'revisionHtml' => ($item['revisionId'] ?? null) !== null ? $this->formatter()->elementHtml($type, (int)$item['revisionId'], $siteId) : null,
             'site' => $siteId !== null ? Craft::$app->getSites()->getSiteById($siteId, true)?->getUiLabel() : null,
         ];
-    }
-
-    /**
-     * A native chip linking to the element while it exists, a plain label once it is gone.
-     */
-    private function elementHtml(string $type, int $id, ?int $siteId): string
-    {
-        $isElementType = is_subclass_of($type, ElementInterface::class);
-        // Trashed elements can still be restored; Craft's chip shows them without a link.
-        $element = $isElementType ? Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]) : null;
-
-        if ($element !== null) {
-            return Cp::elementChipHtml($element, ['hyperlink' => true]);
-        }
-
-        return Html::encode(Craft::t('mcp-activity', '{type} {id} (no longer exists)', [
-            'type' => $isElementType ? $type::displayName() : $type,
-            'id' => $id,
-        ]));
     }
 }

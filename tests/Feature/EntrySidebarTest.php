@@ -1,0 +1,238 @@
+<?php
+
+use craft\elements\Entry;
+use craft\elements\User;
+use craft\helpers\Db;
+use craft\helpers\StringHelper;
+use craft\helpers\UrlHelper;
+use craft\models\EntryType;
+use craft\models\Section;
+use craft\models\Section_SiteSettings;
+use craft\web\CpScreenResponseBehavior;
+use craft\web\TemplateResponseBehavior;
+use lameco\mcpactivity\log\CallRepository;
+use markhuot\craftpest\factories\User as UserFactory;
+use markhuot\craftpest\test\TestCase;
+use Pest\Support\HigherOrderTapProxy;
+
+function entrySidebarCase(): TestCase
+{
+    $proxy = test();
+    assert($proxy instanceof HigherOrderTapProxy && $proxy->target instanceof TestCase);
+
+    return $proxy->target;
+}
+
+function entrySidebarSection(): Section
+{
+    $entries = Craft::$app->getEntries();
+    $type = new EntryType(['name' => 'ES page', 'handle' => 'esPage']);
+    expect($entries->saveEntryType($type))->toBeTrue();
+    $section = new Section([
+        'name' => 'ES pages',
+        'handle' => 'esPages',
+        'type' => Section::TYPE_CHANNEL,
+        'enableVersioning' => true,
+    ]);
+    $section->setSiteSettings([new Section_SiteSettings([
+        'siteId' => Craft::$app->getSites()->getPrimarySite()->id,
+        'enabledByDefault' => true,
+        'hasUrls' => false,
+    ])]);
+    $section->setEntryTypes([$type]);
+    expect($entries->saveSection($section))->toBeTrue();
+
+    return $section;
+}
+
+function entrySidebarEntry(Section $section, string $title = 'Opening hours'): Entry
+{
+    $entry = new Entry(['sectionId' => $section->id, 'typeId' => $section->getEntryTypes()[0]->id, 'title' => $title]);
+    expect(Craft::$app->getElements()->saveElement($entry))->toBeTrue();
+
+    return $entry;
+}
+
+/**
+ * A user who may edit the section's entries, with or without the Access MCP Activity permission.
+ */
+function entrySidebarUser(Section $section, bool $mcpActivity): User
+{
+    $user = UserFactory::factory()->set('active', true)->create();
+    // Craft keeps its list of known permissions after a test's rollback and silently drops
+    // permissions it does not know, such as those of a section created since.
+    Craft::$app->getUserPermissions()->reset();
+    // Earlier tests can leave a second site in Craft's memory, which makes Craft require site access too.
+    $siteUid = Craft::$app->getSites()->getPrimarySite()->uid;
+    $permissions = ['accessCp', "editSite:$siteUid", "viewEntries:$section->uid", "viewPeerEntries:$section->uid", "saveEntries:$section->uid", "savePeerEntries:$section->uid"];
+    if ($mcpActivity) {
+        $permissions[] = 'accessPlugin-mcp-activity';
+    }
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, $permissions);
+
+    return $user;
+}
+
+/**
+ * @param array<string, mixed> $overrides
+ */
+function entrySidebarCall(string $date, array $overrides = []): void
+{
+    (new CallRepository())->save([
+        'requestUid' => StringHelper::UUID(),
+        'userId' => null,
+        'userLabel' => 'editor',
+        'oauthClientId' => 'client-1',
+        'clientLabel' => 'Claude',
+        'clientInfoName' => 'claude-ai',
+        'clientInfoVersion' => '1.0',
+        'sessionId' => 'session-1',
+        'method' => 'tools/call',
+        'capability' => 'entries.save',
+        'outcome' => 'success',
+        'errorMessage' => null,
+        'arguments' => [],
+        'argumentsHash' => str_repeat('a', 64),
+        'elements' => [],
+        'durationMs' => 42,
+        'dateCreated' => Db::prepareDateForDb(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone()))),
+        ...$overrides,
+    ]);
+}
+
+/**
+ * @param array<string, mixed> $overrides
+ * @return array<string, mixed>
+ */
+function entrySidebarItem(Entry $entry, array $overrides = []): array
+{
+    return [
+        'elementId' => $entry->id,
+        'canonicalId' => $entry->getCanonicalId(),
+        'draftId' => null,
+        'ownerId' => null,
+        'siteId' => $entry->siteId,
+        'type' => Entry::class,
+        'action' => 'saved',
+        'revisionId' => null,
+        ...$overrides,
+    ];
+}
+
+/**
+ * The MCP activity panel in the entry edit screen's sidebar, or null when the screen has none.
+ */
+function entrySidebarPanel(Entry $entry): ?DOMElement
+{
+    // craft-pest reuses the response object between requests, and a screen behavior left from an earlier
+    // request makes the next screen return early with an empty body; see ActivityScreensTest.
+    Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
+    Craft::$app->getResponse()->detachBehavior(TemplateResponseBehavior::NAME);
+    // The test app has no pretty URLs, so the CP path is in the `p` parameter.
+    parse_str((string)parse_url((string)$entry->getCpEditUrl(), PHP_URL_QUERY), $query);
+    $response = entrySidebarCase()->get('/' . $query['p'])->assertOk();
+    expect($response->content)->toContain('id="details"');
+
+    $document = new DOMDocument();
+    @$document->loadHTML('<?xml encoding="utf-8">' . $response->content);
+    $panel = (new DOMXPath($document))->query('//*[@id="mcp-activity-sidebar"]')->item(0);
+
+    return $panel instanceof DOMElement ? $panel : null;
+}
+
+/**
+ * @return list<DOMElement>
+ */
+function entrySidebarNodes(DOMElement $panel, string $xpath): array
+{
+    $nodes = [];
+    foreach ((new DOMXPath($panel->ownerDocument))->query($xpath, $panel) as $node) {
+        assert($node instanceof DOMElement);
+        $nodes[] = $node;
+    }
+
+    return $nodes;
+}
+
+function entrySidebarDay(string $date): string
+{
+    return Craft::$app->getFormatter()->asDate(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'long');
+}
+
+it('shows the latest 25 MCP events grouped by day to permitted users', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    $revision = $entry->getCurrentRevision();
+    $nested = entrySidebarEntry($section, 'Other');
+
+    // The oldest event falls outside the latest 25, and so does its day.
+    entrySidebarCall('2026-11-20 09:00', ['elements' => [entrySidebarItem($entry)]]);
+    for ($i = 0; $i < 21; $i++) {
+        entrySidebarCall(sprintf('2026-11-27 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
+    }
+    entrySidebarCall('2026-11-28 08:00', ['elements' => [entrySidebarItem($entry, ['action' => 'deleted'])]]);
+    entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry, ['action' => 'restored'])]]);
+    entrySidebarCall('2026-11-28 10:00', [
+        'userId' => $user->id,
+        'clientLabel' => null,
+        'clientInfoName' => 'cursor-ide',
+        'elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])],
+    ]);
+    entrySidebarCall('2026-11-28 11:00', ['elements' => [
+        entrySidebarItem($entry, ['revisionId' => $revision->id]),
+        entrySidebarItem($nested, ['ownerId' => $entry->id]),
+    ]]);
+    // Another entry owned by this one, or no element at all, is not this entry's activity.
+    entrySidebarCall('2026-11-29 12:00', ['elements' => [entrySidebarItem($nested, ['ownerId' => $entry->id])]]);
+    entrySidebarCall('2026-11-29 13:00');
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $days = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/h3'));
+    expect($days)->toBe([entrySidebarDay('2026-11-28'), entrySidebarDay('2026-11-27')]);
+
+    $events = entrySidebarNodes($panel, './/dl/div');
+    expect($events)->toHaveCount(25);
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
+    // Newest first: the revision save, the draft edit, the restore, the delete.
+    expect($texts[0])->toContain('saved')->toContain('Claude (reported by the app)')
+        ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide (reported by the app)')
+        ->and($texts[2])->toContain('restored')
+        ->and($texts[3])->toContain('deleted')
+        ->and($texts[4])->toContain('editor');
+
+    $html = $panel->ownerDocument->saveHTML($panel);
+    expect($html)->toContain('data-id="' . $user->id . '"')
+        ->toContain(htmlspecialchars((string)$draft->getCpEditUrl()))
+        ->toContain(htmlspecialchars((string)$revision->getCpEditUrl()));
+});
+
+it('links to the site-wide list filtered to this entry', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $links = array_map(fn(DOMElement $node) => $node->getAttribute('href'), entrySidebarNodes($panel, './/a'));
+    expect($links)->toContain(UrlHelper::cpUrl('mcp-activity', ['elementId' => $entry->id]));
+});
+
+it('shows nothing without the permission or without events', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $quiet = entrySidebarEntry($section, 'Quiet');
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, false));
+    expect(entrySidebarPanel($entry))->toBeNull();
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    expect(entrySidebarPanel($quiet))->toBeNull();
+});

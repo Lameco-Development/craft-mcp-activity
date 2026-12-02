@@ -1,0 +1,19 @@
+<div id="mcp-activity-sidebar">
+    <h2 class="h6">{{ 'MCP activity'|t('mcp-activity') }}</h2>
+    {% for day in days %}
+        <h3 class="h6 light">{{ day.label }}</h3>
+        <dl class="meta read-only">
+            {% for event in day.events %}
+                <div class="data">
+                    <dt class="heading">{{ event.time }}</dt>
+                    <dd class="value">
+                        {{ event.userHtml|raw }} {{ event.action }}
+                        {% if event.linkHtml %}{{ event.linkHtml|raw }}{% endif %}
+                        {% if event.app %}<div class="smalltext">{{ event.app }}</div>{% endif %}
+                    </dd>
+                </div>
+            {% endfor %}
+        </dl>
+    {% endfor %}
+    <p><a href="{{ listUrl }}">{{ 'View all MCP activity for this entry'|t('mcp-activity') }}</a></p>
+</div>
