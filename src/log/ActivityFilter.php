@@ -28,12 +28,7 @@ final class ActivityFilter extends ActionFilter
 {
     private const MAX_STRING_LENGTH = 255;
 
-    /**
-     * Mirrors ExchangeParser's cap, which an error message has already been cut to.
-     */
     private const MAX_ERROR_LENGTH = 500;
-
-    private const URI_IN_TEXT = '~[A-Za-z][A-Za-z0-9+.-]*://[^\s"\'<>`]*~';
 
     private bool $logging = false;
     private ?\Closure $exceptionHandler = null;
@@ -86,8 +81,10 @@ final class ActivityFilter extends ActionFilter
         $this->startedAt = microtime(true);
         $request = Craft::$app->getRequest();
         // Only a POST carries calls the server runs. Craft answers an OPTIONS preflight without
-        // credentials (McpController::beforeAction()) and the SDK never reads its body.
-        if (!$request->getIsPost()) {
+        // credentials (McpController::beforeAction()) and the SDK never reads its body. The SDK
+        // dispatches on the raw method (ServerRequest::fromGlobals()), so Yii's getIsPost(), which
+        // follows X-Http-Method-Override, could disagree with what actually ran.
+        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
             return;
         }
         $this->requestBody = $request->getRawBody();
@@ -124,6 +121,9 @@ final class ActivityFilter extends ActionFilter
             // On this POST route an HttpException comes from Craft's access checks or another filter,
             // before the action ran (web/Controller.php _enforceAllowAnonymous()): McpController::handle()
             // throws none for a POST and the SDK turns a failing handler into a JSON-RPC error.
+            // Known limit: a third-party filter or listener that throws something else before the
+            // action is logged as a failed call; Craft offers no hook between its access checks and
+            // the action body to tell them apart.
             if (!$event->exception instanceof HttpException) {
                 $this->log(null);
             }
@@ -149,10 +149,11 @@ final class ActivityFilter extends ActionFilter
             $this->exceptionHandler = null;
         }
 
-        $collector = $this->collector;
-        $this->collector = null;
         try {
-            return $collector?->stop() ?? [];
+            $elements = $this->collector?->stop() ?? [];
+            // Kept until stopping succeeds, so the shutdown function tries once more.
+            $this->collector = null;
+            return $elements;
         } catch (\Throwable $e) {
             Craft::error('Stopping the MCP element collector failed: ' . $e->getMessage(), 'mcp-activity');
             return [];
@@ -229,7 +230,7 @@ final class ActivityFilter extends ActionFilter
                     'sessionId' => $sessionId,
                     'method' => $call->method,
                     'capability' => $this->limit($call->method === 'resources/read' && $call->capability !== null
-                        ? $this->withoutSensitiveUriParts($call->capability)
+                        ? Craft::$container->get(UriSanitizer::class)->sanitize($call->capability)
                         : $call->capability),
                     'outcome' => $call->outcome,
                     'errorMessage' => $this->errorMessage($call->errorMessage),
@@ -303,7 +304,8 @@ final class ActivityFilter extends ActionFilter
     }
 
     /**
-     * The SDK can echo a requested URI in its error, so every URI in it loses what may be secret.
+     * The SDK can echo a requested URI in its error, so every URI in it loses what may be secret,
+     * before the cut, which could otherwise end a URI inside its credentials.
      */
     private function errorMessage(?string $message): ?string
     {
@@ -311,42 +313,7 @@ final class ActivityFilter extends ActionFilter
             return null;
         }
 
-        $truncated = mb_strlen($message) >= self::MAX_ERROR_LENGTH;
-        return (string)preg_replace_callback(self::URI_IN_TEXT, function(array $match) use ($message, $truncated) {
-            [$uri, $offset] = $match[0];
-            // A URI cut off by the length cap may end inside its credentials, which cannot be told
-            // from a host, so only its scheme is kept.
-            if ($truncated && $offset + strlen($uri) === strlen($message)) {
-                return substr($uri, 0, (int)strpos($uri, '://') + 3);
-            }
-
-            return $this->withoutSensitiveUriParts($uri);
-        }, $message, flags: PREG_OFFSET_CAPTURE);
-    }
-
-    /**
-     * Keeps a URI's scheme, host and path: userinfo, port, query and fragment can hold credentials or private data.
-     */
-    private function withoutSensitiveUriParts(string $uri): string
-    {
-        $uri = (string)preg_replace('~[?#].*~s', '', $uri);
-        $schemeEnd = strpos($uri, '://');
-        if ($schemeEnd === false) {
-            return $uri;
-        }
-
-        $rest = substr($uri, $schemeEnd + 3);
-        // An unencoded slash in a password would end the authority early, so everything up to
-        // the last @ goes; a path that holds an @ loses a little more than it has to.
-        $at = strrpos($rest, '@');
-        if ($at !== false) {
-            $rest = substr($rest, $at + 1);
-        }
-        $slash = strpos($rest, '/');
-        $host = $slash === false ? $rest : substr($rest, 0, $slash);
-        $path = $slash === false ? '' : substr($rest, $slash);
-
-        return substr($uri, 0, $schemeEnd + 3) . preg_replace('~:\d*\z~', '', $host) . $path;
+        return mb_substr(Craft::$container->get(UriSanitizer::class)->sanitizeText($message), 0, self::MAX_ERROR_LENGTH);
     }
 
     private function limit(mixed $value): ?string

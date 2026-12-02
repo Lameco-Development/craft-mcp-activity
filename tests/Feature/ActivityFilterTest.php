@@ -42,6 +42,7 @@ afterEach(function() use ($originalRequestMethod) {
     $request->setRawBody('');
     $request->getHeaders()->remove('Authorization');
     $request->getHeaders()->remove('Mcp-Session-Id');
+    $request->getHeaders()->remove('X-Http-Method-Override');
 });
 
 /**
@@ -54,7 +55,7 @@ function mcpRequest(mixed $body, array $headers = [], string $method = 'POST'): 
     $_SERVER['REQUEST_METHOD'] = $method;
     $request = Craft::$app->getRequest();
     $request->setRawBody(is_string($body) ? $body : Json::encode($body));
-    foreach (['Authorization', 'Mcp-Session-Id'] as $name) {
+    foreach (['Authorization', 'Mcp-Session-Id', 'X-Http-Method-Override'] as $name) {
         $request->getHeaders()->remove($name);
     }
     foreach ($headers as $name => $value) {
@@ -360,7 +361,7 @@ it('stores a resource URI and URIs in its error without credentials, query or fr
 
     expect(loggedRows()[0])->toMatchArray([
         'capability' => 'https://example.test/a',
-        'errorMessage' => 'Resource "https://example.test/a" not found; see craft://help',
+        'errorMessage' => 'Resource "https://example.test/a" not found; see craft://help.',
     ]);
 });
 
@@ -407,7 +408,41 @@ it('still logs a failed request when stopping the element collector fails', func
     ]);
 });
 
-it('keeps only the scheme of a URI the error length cap cut off', function() {
+it('decides on the raw HTTP method the MCP server dispatches on, not a method override', function(string $method, string $override, int $rows) {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), ['X-Http-Method-Override' => $override], $method);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    expect(loggedRows())->toHaveCount($rows);
+})->with([
+    'POST overridden as DELETE runs as a POST' => ['POST', 'DELETE', 1],
+    'OPTIONS overridden as POST never runs' => ['OPTIONS', 'POST', 0],
+]);
+
+it('reduces every URI in an error to scheme, host and path', function(string $uri, string $expected) {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'resources/read', ['uri' => $uri]));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse([
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'error' => ['code' => -32002, 'message' => "Resource not found: $uri"],
+    ]));
+
+    expect(loggedRows()[0])->toMatchArray([
+        'capability' => $expected,
+        'errorMessage' => "Resource not found: $expected",
+    ]);
+})->with([
+    'apostrophe in userinfo' => ["https://us'er:p@ss@example.test/a?token=x#f", 'https://example.test/a'],
+    'opaque URI' => ['craft:entry/12?token=x', 'craft:entry/12'],
+    'at sign in the path' => ['https://example.test/team@blue/item', 'https://example.test/team@blue/item'],
+]);
+
+it('sanitizes an error before cutting it to 500 characters', function() {
     Craft::$app->getUser()->setIdentity(Mcp::admin());
     mcpRequest(rpcRequest(1, 'resources/read', ['uri' => 'craft://x']));
     $filter = new ActivityFilter();
@@ -415,8 +450,30 @@ it('keeps only the scheme of a URI the error length cap cut off', function() {
     $filter->afterAction(mcpAction(), mcpResponse([
         'jsonrpc' => '2.0',
         'id' => 1,
-        'error' => ['code' => -32603, 'message' => str_repeat('a', 480) . ' https://user:secretpassword@example.test/a'],
+        'error' => ['code' => -32603, 'message' => str_repeat('é', 470) . ' https://user:secretpassword@example.test/a?token=secret more text'],
     ]));
 
-    expect(loggedRows()[0]['errorMessage'])->toBe(str_repeat('a', 480) . ' https://');
+    expect(loggedRows()[0]['errorMessage'])->toBe(mb_substr(str_repeat('é', 470) . ' https://example.test/a more text', 0, 500));
+});
+
+it('stops the element collector at shutdown when stopping it failed before', function() {
+    $collector = new ElementCollector();
+    Craft::$container->set(ElementCollector::class, fn() => $collector);
+    $revisions = Craft::$app->getRevisions();
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    Craft::$app->set('revisions', fn() => throw new RuntimeException('No revisions service.'));
+    try {
+        failRequest(new RuntimeException('The server broke.'));
+    } finally {
+        Craft::$app->set('revisions', $revisions);
+    }
+
+    // What the filter's shutdown function runs.
+    (fn() => $this->stopCollecting())->call($filter);
+    UserFactory::factory()->create();
+
+    expect($collector->stop())->toBe([]);
 });

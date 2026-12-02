@@ -14,7 +14,6 @@ final class ExchangeParser
     private const LOGGED_METHODS = ['initialize', 'tools/call', 'resources/read', 'prompts/get'];
     private const READ_ONLY_METHODS = ['resources/read', 'prompts/get'];
     private const CLIENT_INFO_META_KEY = 'io.modelcontextprotocol/clientInfo';
-    private const MAX_ERROR_LENGTH = 500;
 
     /**
      * @return list<LoggedCall>
@@ -137,7 +136,7 @@ final class ExchangeParser
             capability: $this->capability($method, $params),
             arguments: is_array($params['arguments'] ?? null) ? $params['arguments'] : [],
             outcome: $outcome,
-            errorMessage: $errorMessage === null ? null : mb_substr($errorMessage, 0, self::MAX_ERROR_LENGTH),
+            errorMessage: $errorMessage,
             clientInfo: $this->clientInfo($method, $params),
             isReadOnly: in_array($method, self::READ_ONLY_METHODS, true),
         );
