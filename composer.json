@@ -2,7 +2,7 @@
     "name": "lameco/craft-mcp-activity",
     "description": "Logs the calls made on Craft CMS's native authenticated MCP server and shows them in the control panel",
     "type": "craft-plugin",
-    "license": "proprietary",
+    "license": "MIT",
     "require": {
         "php": "^8.2",
         "craftcms/cms": "^5.12"

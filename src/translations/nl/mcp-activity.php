@@ -49,7 +49,7 @@ return [
     'Tool error' => 'Toolfout',
     'User' => 'Gebruiker',
     'View all MCP activity for this entry' => 'Alle MCP-activiteit van dit item bekijken',
-    // Sidebar events read as a sentence after the user's name: "10:00 Kevin heeft een concept bewerkt".
+    // Sidebar events read as a sentence after the user's name: "10:00 Jan heeft een concept bewerkt".
     'deleted' => 'heeft dit item verwijderd',
     'deleted a draft' => 'heeft een concept verwijderd',
     'draft' => 'concept',
