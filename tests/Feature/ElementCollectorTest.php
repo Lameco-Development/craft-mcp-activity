@@ -33,6 +33,10 @@ function elementCollectorContent(): array
         'baseUrl' => '@web/nl',
     ]);
     expect($sites->saveSite($secondSite))->toBeTrue();
+    // Element queries filter by site only while getIsMultiSite(false, true) is true, which Craft
+    // memoizes per process and saveSite() does not refresh (Sites::refreshSites() refreshes only
+    // the flag without trashed sites). Any earlier query in the run leaves it false.
+    Craft::$app->getIsMultiSite(true, true);
 
     $entries = Craft::$app->getEntries();
     $blockType = new EntryType(['name' => 'EC block', 'handle' => 'ecBlock']);
