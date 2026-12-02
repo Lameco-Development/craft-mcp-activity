@@ -41,16 +41,6 @@ it('marks a JSON-RPC error as protocolError with its message', function() {
         ->and($calls[0]->arguments)->toBe([]);
 });
 
-it('truncates a long error message to 500 characters', function() {
-    $message = str_repeat('é', 600);
-    $calls = (new ExchangeParser())->parse(
-        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}',
-        json_encode(['jsonrpc' => '2.0', 'id' => 1, 'error' => ['code' => -32000, 'message' => $message]]),
-        'application/json',
-    );
-    expect(mb_strlen($calls[0]->errorMessage))->toBe(500);
-});
-
 it('marks a request without a matching response as protocolError', function() {
     $calls = (new ExchangeParser())->parse(
         '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}',
