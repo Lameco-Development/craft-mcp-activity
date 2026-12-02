@@ -2,6 +2,7 @@
 
 use craft\elements\Entry;
 use craft\elements\User;
+use craft\helpers\Cp;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
 use craft\helpers\UrlHelper;
@@ -14,6 +15,30 @@ use lameco\mcpactivity\log\CallRepository;
 use markhuot\craftpest\factories\User as UserFactory;
 use markhuot\craftpest\test\TestCase;
 use Pest\Support\HigherOrderTapProxy;
+
+// The panel exists only while Craft's authenticated MCP server is on (R35); the test app has no MCP config.
+beforeEach(function() {
+    $settings = Craft::$app->get('mcp')->getSettings();
+    entrySidebarMcpEnabled($settings->enabled);
+    $settings->enabled = true;
+});
+
+afterEach(function() {
+    Craft::$app->get('mcp')->getSettings()->enabled = entrySidebarMcpEnabled();
+});
+
+/**
+ * Keeps the MCP server setting from before the test, so the test can restore it.
+ */
+function entrySidebarMcpEnabled(?bool $set = null): bool
+{
+    static $enabled = false;
+    if ($set !== null) {
+        $enabled = $set;
+    }
+
+    return $enabled;
+}
 
 function entrySidebarCase(): TestCase
 {
@@ -197,11 +222,12 @@ it('shows the latest 25 MCP events grouped by day to permitted users', function(
     expect($events)->toHaveCount(25);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
-    expect($texts[0])->toContain('saved')->toContain('Claude (reported by the app)')
-        ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide (reported by the app)')
+    expect($texts[0])->toContain('saved')->toContain('Claude')
+        ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide')
         ->and($texts[2])->toContain('restored')
         ->and($texts[3])->toContain('deleted')
         ->and($texts[4])->toContain('editor');
+    expect(implode(' ', $texts))->not->toContain('reported by the app');
 
     $html = $panel->ownerDocument->saveHTML($panel);
     expect($html)->toContain('data-id="' . $user->id . '"')
@@ -322,4 +348,102 @@ it('counts a request with several calls as one event before the limit of 25', fu
     expect($texts)->toHaveCount(25)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
         ->and($texts[24])->toContain('oldest-editor');
+});
+
+it('marks each event with a decorative icon for its action', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 08:00', ['elements' => [entrySidebarItem($entry, ['action' => 'deleted'])]]);
+    entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry, ['action' => 'restored'])]]);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    // An icon is recognised by its path data: the panel's SVG and Craft's own differ only in serialisation.
+    $pathData = function(string $svg): string {
+        $document = new DOMDocument();
+        @$document->loadHTML($svg);
+
+        return (string)(new DOMXPath($document))->query('//path/@d')->item(0)?->nodeValue;
+    };
+    $icons = array_map(function(DOMElement $event) use ($pathData) {
+        $svgs = entrySidebarNodes($event, './/svg[@aria-hidden="true"]');
+
+        return count($svgs) === 1 ? $pathData((string)$svgs[0]->ownerDocument->saveHTML($svgs[0])) : null;
+    }, entrySidebarNodes($panel, './/ul/li'));
+
+    // Newest first: saved, restored, deleted.
+    expect($icons)->toBe(array_map(
+        fn(string $icon) => $pathData((string)Cp::iconSvg($icon)),
+        ['pencil', 'arrow-rotate-left', 'trash'],
+    ));
+    expect(array_filter($icons))->toHaveCount(3);
+
+    // The heading carries the robot glyph of Craft's own Settings → MCP item.
+    $headingSvgs = entrySidebarNodes($panel, './/h2//svg');
+    $robot = $pathData((string)Cp::iconSvg('@app/icons/light/robot.svg'));
+    expect($robot)->not->toBe('')
+        ->and($headingSvgs)->toHaveCount(1)
+        ->and($pathData((string)$headingSvgs[0]->ownerDocument->saveHTML($headingSvgs[0])))->toBe($robot);
+});
+
+it('shows the panel in Dutch to a Dutch control panel user', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+
+    entrySidebarCase()->actingAs($user);
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($panel)->not->toBeNull();
+    $text = preg_replace('/\s+/', ' ', (string)$panel?->textContent);
+    expect($text)->toContain('MCP-activiteit')
+        ->toContain('heeft een concept bewerkt')
+        ->toContain('Alle MCP-activiteit van dit item bekijken');
+});
+
+it('shows the app name, also an app called "0", in a block that wraps long names', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 10:00', ['clientLabel' => '0', 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    // Self-reported names can be one long unbroken string; Craft's break-word utility keeps them inside the sidebar.
+    $apps = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/ul/li/div[contains(concat(" ", @class, " "), " break-word ")]'));
+    expect($apps)->toBe(['0']);
+});
+
+it('hides the panel while Craft\'s MCP server is off', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCase()->actingAs($user);
+    $settings = Craft::$app->get('mcp')->getSettings();
+
+    expect(entrySidebarPanel($entry))->not->toBeNull();
+
+    $settings->enabled = false;
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        $settings->enabled = true;
+    }
+
+    expect($panel)->toBeNull();
 });

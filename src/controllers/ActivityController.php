@@ -39,6 +39,9 @@ class ActivityController extends Controller
         }
 
         $this->requireCpRequest();
+        if (!Plugin::isMcpEnabled()) {
+            throw new NotFoundHttpException();
+        }
         // Craft checks this permission itself for CP URLs under the plugin's handle, but not for action URLs.
         $this->requirePermission(Plugin::PERMISSION_ACCESS);
 
@@ -115,9 +118,10 @@ class ActivityController extends Controller
                 'call' => $call,
                 'date' => $this->formatDate($call['dateCreated']),
                 'userHtml' => $this->formatter()->userHtml($call),
-                'appLabel' => $this->formatter()->reportedLabel($call['clientLabel']),
-                'clientInfoLabel' => $this->formatter()->reportedLabel(trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion'])),
+                'appLabel' => (string)$call['clientLabel'],
+                'clientInfoLabel' => trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion']),
                 'outcomeLabel' => $this->outcomeLabel($call['outcome']),
+                'errorMessage' => $this->errorMessage($call),
                 'argumentsJson' => $arguments !== null
                     ? Json::encode($arguments, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                     : null,
@@ -239,7 +243,7 @@ class ActivityController extends Controller
             'title' => $this->formatDate($row['dateCreated']),
             'url' => UrlHelper::cpUrl('mcp-activity/' . $row['id']),
             'user' => Html::encode((string)$row['userLabel']),
-            'app' => Html::encode($this->formatter()->reportedLabel($this->formatter()->appName($row))),
+            'app' => Html::encode((string)$this->formatter()->appName($row)),
             'method' => Html::encode($row['method']),
             'capability' => Html::encode((string)$row['capability']),
             'outcome' => Html::encode($this->outcomeLabel($row['outcome'])),
@@ -253,6 +257,26 @@ class ActivityController extends Controller
         $date = DateTimeHelper::toDateTime($value);
 
         return $date !== false ? Craft::$app->getFormatter()->asDatetime($date, 'short') : $value;
+    }
+
+    /**
+     * The error text as logged, with the plugin's own messages for a missing response translated for display.
+     * Only protocol errors can carry them; a tool's own error text is shown as the tool sent it.
+     *
+     * @param array<string, mixed> $call
+     */
+    private function errorMessage(array $call): ?string
+    {
+        $message = $call['errorMessage'];
+        if ($call['outcome'] !== 'protocolError') {
+            return $message;
+        }
+
+        return match ($message) {
+            'No readable response' => Craft::t('mcp-activity', 'No readable response'),
+            'No response' => Craft::t('mcp-activity', 'No response'),
+            default => $message,
+        };
     }
 
     private function outcomeLabel(string $outcome): string

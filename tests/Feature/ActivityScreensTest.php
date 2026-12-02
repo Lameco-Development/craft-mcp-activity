@@ -8,6 +8,7 @@ use craft\models\Section;
 use craft\models\Section_SiteSettings;
 use craft\web\CpScreenResponseBehavior;
 use craft\web\TemplateResponseBehavior;
+use craft\web\twig\variables\Cp as CpVariable;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\tests\Support\Mcp;
 use markhuot\craftpest\factories\User as UserFactory;
@@ -20,7 +21,28 @@ use Pest\Support\HigherOrderTapProxy;
 beforeEach(function() {
     Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
     Craft::$app->getResponse()->detachBehavior(TemplateResponseBehavior::NAME);
+    // The screens exist only while Craft's authenticated MCP server is on (R35); the test app has no MCP config.
+    $settings = Craft::$app->get('mcp')->getSettings();
+    activityScreensMcpEnabled($settings->enabled);
+    $settings->enabled = true;
 });
+
+afterEach(function() {
+    Craft::$app->get('mcp')->getSettings()->enabled = activityScreensMcpEnabled();
+});
+
+/**
+ * Keeps the MCP server setting from before the test, so the test can restore it.
+ */
+function activityScreensMcpEnabled(?bool $set = null): bool
+{
+    static $enabled = false;
+    if ($set !== null) {
+        $enabled = $set;
+    }
+
+    return $enabled;
+}
 
 /**
  * The running test case, typed for static analysis: Pest binds `$this` in test closures dynamically.
@@ -219,13 +241,16 @@ it('shows a call with its argument summary and element links', function() {
 
     $response->assertOk()
         ->assertSee('entries.update')
-        ->assertSee('Claude (reported by the app)')
-        ->assertSee('claude-ai 1.0 (reported by the app)')
+        ->assertSee('Claude')
+        ->assertSee('claude-ai 1.0')
         ->assertSee('&quot;apiKey&quot;: &quot;••••••••&quot;')
         ->assertSee('&quot;length&quot;: 23')
         ->assertSee(htmlspecialchars($entry->getCpEditUrl()))
         ->assertSee(htmlspecialchars($revision->getCpEditUrl()))
         ->assertSee('999999');
+    // The app names are self-reported; the screen says so once, under the app fields.
+    expect(substr_count($response->content, 'App name as reported by the app; not verified.'))->toBe(1);
+    expect($response->content)->not->toContain('(reported by the app)');
 });
 
 it('answers 404 for a call that does not exist', function() {
@@ -320,7 +345,9 @@ it('filters on the app name a row shows when the app gave no client label', func
 
     expect($html)->toContain('value="cursor-ide"')
         ->and(array_column($rows, 'id'))->toBe([$fallback])
-        ->and($rows[0]['app'] ?? null)->toBe('cursor-ide (reported by the app)');
+        ->and($rows[0]['app'] ?? null)->toBe('cursor-ide');
+    // The App filter shows the name alone; the detail screen carries the self-reported note.
+    expect($html)->not->toContain('reported by the app');
 });
 
 it('shows and filters an app that calls itself "0" by that name', function() {
@@ -330,9 +357,21 @@ it('shows and filters an app that calls itself "0" by that name', function() {
     $case->actingAs(Mcp::admin());
 
     $rows = activityScreensTableData(['client' => '0'])->json()->json('data');
+    $view = activityScreensCase()->get("/admin/mcp-activity/$zero")->assertOk()->content;
 
     expect(array_column($rows, 'id'))->toBe([$zero])
-        ->and($rows[0]['app'] ?? null)->toBe('0 (reported by the app)');
+        ->and($rows[0]['app'] ?? null)->toBe('0')
+        ->and($view)->toMatch('#App</th>\s*<td>0</td>#')
+        ->toContain('App name as reported by the app; not verified.');
+});
+
+it('notes the self-reported app name for an app called "0" that sent no client info', function() {
+    $case = activityScreensCase();
+    $id = activityScreensCall(['clientLabel' => '0', 'clientInfoName' => null, 'clientInfoVersion' => null]);
+    $case->actingAs(Mcp::admin());
+
+    expect($case->get("/admin/mcp-activity/$id")->assertOk()->content)
+        ->toContain('App name as reported by the app; not verified.');
 });
 
 it('matches a stored app label with surrounding spaces by its exact option value', function() {
@@ -444,4 +483,77 @@ it('searches the app name a row shows, also when the app gave no client label', 
     $case->actingAs(Mcp::admin());
 
     expect(activityScreensIds(activityScreensTableData(['search' => 'windsurf'])))->toEqualCanonicalizing([$unnamed, $emptyName]);
+});
+
+
+it('shows the list in Dutch to a Dutch control panel user', function() {
+    $case = activityScreensCase();
+    activityScreensCall();
+    $case->actingAs(Mcp::admin());
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+
+    try {
+        $html = $case->get('/admin/mcp-activity')->assertOk()->content;
+        $rows = activityScreensTableData()->json()->json('data');
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($html)->toContain('Filters toepassen')
+        ->toContain('Resultaat')
+        ->toContain('Nog geen MCP-aanroepen gelogd.')
+        ->and($rows[0]['outcome'] ?? null)->toBe('Geslaagd');
+});
+
+it('shows its own messages for a missing response in Dutch, and an app\'s error text as sent', function() {
+    $case = activityScreensCase();
+    $unreadable = activityScreensCall(['outcome' => 'protocolError', 'errorMessage' => 'No readable response']);
+    $missing = activityScreensCall(['outcome' => 'protocolError', 'errorMessage' => 'No response']);
+    $tool = activityScreensCall(['outcome' => 'toolError', 'errorMessage' => 'No response']);
+    $case->actingAs(Mcp::admin());
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+
+    try {
+        $pages = array_map(function(int $id) use ($case) {
+            // Each screen needs a response without the previous screen's behavior; see beforeEach.
+            Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
+
+            return (string)$case->get("/admin/mcp-activity/$id")->assertOk()->content;
+        }, [$unreadable, $missing, $tool]);
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($pages[0])->toContain('Geen leesbaar antwoord')
+        ->and($pages[1])->toContain('Geen antwoord')
+        ->and($pages[2])->toMatch('#<td>No response</td>#');
+    expect((new CallRepository())->query()->select('errorMessage')->where(['id' => $missing])->scalar())->toBe('No response');
+});
+
+it('hides the nav item and answers 404 while Craft\'s MCP server is off, keeping the calls', function() {
+    $case = activityScreensCase();
+    $id = activityScreensCall();
+    $user = UserFactory::factory()->set('active', true)->create();
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity']);
+    $case->actingAs($user)->withExceptionHandling();
+    $navLabels = fn() => array_column((new CpVariable())->nav(), 'label');
+    $settings = Craft::$app->get('mcp')->getSettings();
+
+    expect($navLabels())->toContain('MCP activity');
+
+    $settings->enabled = false;
+    try {
+        $labels = $navLabels();
+        $index = $case->get('/admin/mcp-activity')->getStatusCode();
+        $data = activityScreensTableData()->getStatusCode();
+        $view = $case->get("/admin/mcp-activity/$id")->getStatusCode();
+    } finally {
+        $settings->enabled = true;
+    }
+
+    expect($labels)->not->toContain('MCP activity')
+        ->and([$index, $data, $view])->toBe([404, 404, 404])
+        ->and((new CallRepository())->query()->where(['id' => $id])->exists())->toBeTrue();
 });

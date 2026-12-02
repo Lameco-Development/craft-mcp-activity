@@ -1,5 +1,8 @@
 <div id="mcp-activity-sidebar">
-    <h2 class="h6">{{ 'MCP activity'|t('mcp-activity') }}</h2>
+    <h2 class="h6 flex flex-gap-xs">
+        <span class="cp-icon small" aria-hidden="true">{{ iconSvg('@app/icons/light/robot.svg') }}</span>
+        {{ 'MCP activity'|t('mcp-activity') }}
+    </h2>
     {% for day in days %}
         <h3 class="h6 light">{{ day.label }}</h3>
         {# One block per event, not Craft's .meta rows: those put a label and a value side by side, which leaves the chips no room in the sidebar. #}
@@ -9,10 +12,12 @@
                     <div class="flex flex-gap-xs">
                         <span class="light">{{ event.time }}</span>
                         {{ event.userHtml|raw }}
+                        {% if event.icon %}<span class="cp-icon small" aria-hidden="true">{{ iconSvg(event.icon) }}</span>{% endif %}
                         <span>{{ event.action }}</span>
                     </div>
                     {% if event.linkHtml %}<div class="mt-xs">{{ event.linkHtml|raw }}</div>{% endif %}
-                    {% if event.app %}<div class="smalltext light mt-xs">{{ event.app }}</div>{% endif %}
+                    {# The name is self-reported: it can be "0" (false in Twig) or one long unbroken string. #}
+                    {% if event.app is not same as('') %}<div class="smalltext light mt-xs break-word">{{ event.app }}</div>{% endif %}
                 </li>
             {% endfor %}
         </ul>

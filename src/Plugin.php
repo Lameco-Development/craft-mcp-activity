@@ -58,7 +58,7 @@ class Plugin extends BasePlugin
 
             // The panel is extra information; failing to render it must not break editing the entry.
             try {
-                if ($entry->id !== null && Craft::$app->getUser()->checkPermission(self::PERMISSION_ACCESS)) {
+                if ($entry->id !== null && self::isMcpEnabled() && Craft::$app->getUser()->checkPermission(self::PERMISSION_ACCESS)) {
                     $event->html .= Craft::$container->get(EntrySidebar::class)->html($entry);
                 }
             } catch (\Throwable $e) {
@@ -67,10 +67,25 @@ class Plugin extends BasePlugin
         });
     }
 
+    /**
+     * Whether Craft's authenticated MCP server is on. The plugin's screens follow it (R35): while it is off,
+     * nothing new is logged, so the stored calls stay out of sight until it is switched back on.
+     */
+    public static function isMcpEnabled(): bool
+    {
+        return Craft::$app->get('mcp')->getSettings()->enabled;
+    }
+
     public function getCpNavItem(): ?array
     {
+        if (!self::isMcpEnabled()) {
+            return null;
+        }
+
         $item = parent::getCpNavItem();
         $item['label'] = Craft::t('mcp-activity', 'MCP activity');
+        // The glyph of Craft's own Settings → MCP item; the CP nav passes it to Cp::iconSvg(), which accepts an alias path.
+        $item['icon'] = '@app/icons/light/robot.svg';
 
         return $item;
     }

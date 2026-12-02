@@ -21,7 +21,7 @@
             value: filters.userId,
         }) }}
         {{ forms.selectField({
-            label: 'App (reported by the app)'|t('mcp-activity'),
+            label: 'App'|t('mcp-activity'),
             name: 'client',
             options: anyOption|merge(clients|map(name => {label: name, value: name})),
             value: filters.client,
