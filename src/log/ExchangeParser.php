@@ -30,9 +30,9 @@ final class ExchangeParser
         }
 
         $responseMessages = $this->responseMessages($responseBody, $responseContentType);
-        // An empty 202, an HTML error page or an unreadable stream says nothing about any call.
-        if ($responseMessages === []) {
-            return [];
+        // An empty 202, an HTML error page or an unreadable stream still leaves a call to log.
+        if ($responseMessages === null) {
+            return array_map(fn(array $request) => $this->call($request, null, 'No readable response'), $requests);
         }
 
         $responses = [];
@@ -43,18 +43,20 @@ final class ExchangeParser
         }
 
         return array_map(
-            fn(array $request) => $this->call($request, $responses[$this->idKey($request['id'])] ?? null),
+            fn(array $request) => $this->call($request, $responses[$this->idKey($request['id'])] ?? null, 'No response'),
             $requests,
         );
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * Returns null when no part of the body decodes as JSON, so it tells nothing about any call.
+     *
+     * @return list<array<string, mixed>>|null
      */
-    private function responseMessages(string $body, ?string $contentType): array
+    private function responseMessages(string $body, ?string $contentType): ?array
     {
         if ($contentType !== null && str_starts_with(strtolower(trim($contentType)), 'text/event-stream')) {
-            $messages = [];
+            $messages = null;
             foreach (preg_split('/\r?\n\r?\n/', $body) ?: [] as $event) {
                 $data = [];
                 foreach (preg_split('/\r?\n/', $event) ?: [] as $line) {
@@ -62,15 +64,31 @@ final class ExchangeParser
                         $data[] = ltrim(substr($line, 5), ' ');
                     }
                 }
-                if ($data !== []) {
-                    array_push($messages, ...$this->messages(json_decode(implode("\n", $data), true)));
+                $decoded = $data === [] ? null : $this->decode(implode("\n", $data));
+                if ($decoded !== null) {
+                    $messages ??= [];
+                    foreach ($decoded as $message) {
+                        $messages[] = $message;
+                    }
                 }
             }
 
             return $messages;
         }
 
-        return $this->messages(json_decode($body, true));
+        return $this->decode($body);
+    }
+
+    /**
+     * @return list<array<string, mixed>>|null
+     */
+    private function decode(string $json): ?array
+    {
+        try {
+            return $this->messages(json_decode($json, true, 512, JSON_THROW_ON_ERROR));
+        } catch (\JsonException) {
+            return null;
+        }
     }
 
     /**
@@ -106,12 +124,12 @@ final class ExchangeParser
      * @param array<string, mixed> $request
      * @param array<string, mixed>|null $response
      */
-    private function call(array $request, ?array $response): LoggedCall
+    private function call(array $request, ?array $response, string $missingMessage): LoggedCall
     {
         $method = $request['method'];
         $params = is_array($request['params'] ?? null) ? $request['params'] : [];
 
-        [$outcome, $errorMessage] = $this->outcome($response);
+        [$outcome, $errorMessage] = $this->outcome($response, $missingMessage);
 
         return new LoggedCall(
             id: $request['id'],
@@ -129,10 +147,10 @@ final class ExchangeParser
      * @param array<string, mixed>|null $response
      * @return array{string, string|null}
      */
-    private function outcome(?array $response): array
+    private function outcome(?array $response, string $missingMessage): array
     {
         if ($response === null) {
-            return [self::OUTCOME_PROTOCOL_ERROR, 'No response'];
+            return [self::OUTCOME_PROTOCOL_ERROR, $missingMessage];
         }
 
         if (isset($response['error'])) {

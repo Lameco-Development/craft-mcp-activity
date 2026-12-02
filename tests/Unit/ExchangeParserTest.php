@@ -131,17 +131,33 @@ it('takes clientInfo from initialize and from params._meta', function() {
         ->and($withoutMeta[0]->clientInfo)->toBeNull();
 });
 
-it('returns an empty list for a non-JSON response body', function(string $body, ?string $contentType) {
+it('marks a request whose response body is unreadable as protocolError', function(string $body, ?string $contentType) {
     $calls = (new ExchangeParser())->parse(
         '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}',
         $body,
         $contentType,
     );
-    expect($calls)->toBe([]);
+    expect($calls)->toHaveCount(1)
+        ->and($calls[0]->outcome)->toBe('protocolError')
+        ->and($calls[0]->errorMessage)->toBe('No readable response');
 })->with([
     'empty 202' => ['', null],
     'HTML error page' => ['<html><body>Error</body></html>', 'text/html'],
     'SSE without JSON' => ["data: not-json\n\n", 'text/event-stream'],
+]);
+
+it('marks a request answered by an empty JSON body as protocolError', function(string $body) {
+    $calls = (new ExchangeParser())->parse(
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x"}}',
+        $body,
+        'application/json',
+    );
+    expect($calls)->toHaveCount(1)
+        ->and($calls[0]->outcome)->toBe('protocolError')
+        ->and($calls[0]->errorMessage)->toBe('No response');
+})->with([
+    'empty batch' => ['[]'],
+    'empty object' => ['{}'],
 ]);
 
 it('returns an empty list for a request body that is not JSON-RPC', function() {
