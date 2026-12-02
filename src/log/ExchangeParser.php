@@ -66,7 +66,10 @@ final class ExchangeParser
                 }
                 $decoded = $data === [] ? null : $this->decode(implode("\n", $data));
                 if ($decoded !== null) {
-                    $messages = [...($messages ?? []), ...$decoded];
+                    $messages ??= [];
+                    foreach ($decoded as $message) {
+                        $messages[] = $message;
+                    }
                 }
             }
 
