@@ -93,6 +93,11 @@ final class ActivityFilter extends ActionFilter
         if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
             return;
         }
+        // McpController::beforeAction() sets both only after the OAuth token checked out. A POST that
+        // Yii treats as a GET or OPTIONS (X-Http-Method-Override) skips that check and has neither.
+        if (Craft::$app->getUser()->getIdentity() === null || Craft::$app->get('mcp')->tokenScopes === null) {
+            return;
+        }
         $body = Craft::$container->get(RequestBody::class)->read();
         if ($body === null) {
             return;

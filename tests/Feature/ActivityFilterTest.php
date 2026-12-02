@@ -141,6 +141,17 @@ function rpcRequest(int|string $id, string $method, array $params = []): array
 }
 
 /**
+ * Signs the user in the way McpController::beforeAction() does once the OAuth token checked out.
+ */
+function mcpSignIn(User $user): User
+{
+    Craft::$app->getUser()->setIdentity($user);
+    Craft::$app->get('mcp')->tokenScopes = ['mcp:read', 'mcp:write'];
+
+    return $user;
+}
+
+/**
  * @return list<array<string, mixed>>
  */
 function loggedRows(): array
@@ -156,7 +167,7 @@ it('writes a row with user, app, tool, outcome, summary, hash and duration', fun
     $user = Mcp::admin();
     $token = Craft::$app->getOAuth()->createPersonalAccessToken($user, 'Reporting script', ['mcp:write'], new DateInterval('PT1H'));
     $clientId = (new Query())->select(['client_id'])->from(Table::OAUTH_ACCESS_TOKENS)->where(['name' => 'Reporting script'])->scalar();
-    Craft::$app->getUser()->setIdentity($user);
+    mcpSignIn($user);
     $arguments = ['type' => 'craft\\elements\\Entry', 'id' => 12, 'title' => 'Hello'];
     mcpRequest(rpcRequest(7, 'tools/call', ['name' => 'drafts_create', 'arguments' => $arguments]), [
         'Authorization' => "Bearer $token",
@@ -189,7 +200,7 @@ it('writes a row with user, app, tool, outcome, summary, hash and duration', fun
 });
 
 it('gives all rows of one request the same requestUid and shares elements in a batch', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest([
         rpcRequest(1, 'tools/call', ['name' => 'drafts_create', 'arguments' => []]),
         rpcRequest(2, 'tools/call', ['name' => 'drafts_apply', 'arguments' => []]),
@@ -214,7 +225,7 @@ it('gives all rows of one request the same requestUid and shares elements in a b
 });
 
 it('fills clientInfo from the session initialize row', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     // Only initialize gets the session ID in its response; later calls carry it in their request.
     $exchange = function(array $request, array $response, array $requestHeaders = [], array $responseHeaders = []) {
         mcpRequest($request, $requestHeaders);
@@ -238,13 +249,13 @@ it('fills clientInfo from the session initialize row', function() {
 });
 
 it('never takes the client name from another user\'s initialize in the same session', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'claude-ai', 'version' => '1.2']]));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
     $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1), ['Mcp-Session-Id' => 'session-a']));
 
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(2, 'tools/call', ['name' => 'drafts_create']), ['Mcp-Session-Id' => 'session-a']);
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -257,7 +268,7 @@ it('never takes the client name from another user\'s initialize in the same sess
 
 it('skips read-only tools when logReads is off but keeps writes, errors and initialize', function() {
     Plugin::getInstance()->setSettings(['logReads' => false]);
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     Craft::$app->get('mcp')->tokenScopes = ['mcp:read', 'mcp:write', 'mcp:admin'];
     mcpRequest([
         rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'claude-ai']]),
@@ -300,7 +311,7 @@ it('returns the response unchanged when writing the row fails', function() {
         }
     };
     Craft::$container->set(CallRepository::class, fn() => $repository);
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -317,7 +328,7 @@ it('logs the call without an app when the app cannot be resolved', function() {
             throw new RuntimeException('No OAuth keys.');
         }
     });
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), ['Authorization' => 'Bearer abc']);
     $filter = new ActivityFilter();
 
@@ -329,7 +340,7 @@ it('logs the call without an app when the app cannot be resolved', function() {
 });
 
 it('logs nothing for a request other than a POST', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), method: 'OPTIONS');
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -339,7 +350,7 @@ it('logs nothing for a request other than a POST', function() {
 });
 
 it('writes a protocolError row for each logged call once when the action throws', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest([
         rpcRequest(1, 'tools/call', ['name' => 'drafts_create']),
         ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping'],
@@ -362,7 +373,7 @@ it('writes a protocolError row for each logged call once when the action throws'
 });
 
 it('logs nothing when Craft refuses the request', function(Throwable $refusal) {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -376,7 +387,7 @@ it('logs nothing when Craft refuses the request', function(Throwable $refusal) {
 ]);
 
 it('stores a resource URI and URIs in its error without credentials, query or fragment', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     $uri = 'https://user:pw@example.test:8443/a?token=x#f';
     mcpRequest(rpcRequest(1, 'resources/read', ['uri' => $uri]));
     $filter = new ActivityFilter();
@@ -400,7 +411,7 @@ it('keeps the response and logs nothing when the element collector cannot start'
     Craft::$app->set('revisions', fn() => throw new RuntimeException('No revisions service.'));
 
     try {
-        Craft::$app->getUser()->setIdentity(Mcp::admin());
+        mcpSignIn(Mcp::admin());
         mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
         $filter = new ActivityFilter();
         $response = mcpResponse(rpcResult(1));
@@ -418,7 +429,7 @@ it('still logs a failed request when stopping the element collector fails', func
     $collector = new ElementCollector();
     Craft::$container->set(ElementCollector::class, fn() => $collector);
     $revisions = Craft::$app->getRevisions();
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -437,7 +448,7 @@ it('still logs a failed request when stopping the element collector fails', func
 });
 
 it('decides on the raw HTTP method the MCP server dispatches on, not a method override', function(string $method, string $override, int $rows) {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), ['X-Http-Method-Override' => $override], $method);
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -450,7 +461,7 @@ it('decides on the raw HTTP method the MCP server dispatches on, not a method ov
 ]);
 
 it('sanitizes an error before cutting it to 500 characters', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'resources/read', ['uri' => 'craft://x']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -467,7 +478,7 @@ it('stops the element collector at shutdown when stopping it failed before', fun
     $collector = new ElementCollector();
     Craft::$container->set(ElementCollector::class, fn() => $collector);
     $revisions = Craft::$app->getRevisions();
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -486,7 +497,7 @@ it('stops the element collector at shutdown when stopping it failed before', fun
 });
 
 it('stores no secret, address or markup a client sends in names, keys, headers or errors', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     $tool = 'evil token=SECRET1';
     mcpRequest([
         rpcRequest(1, 'tools/call', ['name' => $tool, 'arguments' => ['apiKey-ABC123!' => 'SECRET2', 'entryId' => 4]]),
@@ -514,7 +525,7 @@ it('stores no secret, address or markup a client sends in names, keys, headers o
 });
 
 it('keeps a session ID and a capability that look like what servers and tools use', function() {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'plugin/entries.save-draft_2']), ['Mcp-Session-Id' => 'a1B2.c3:d4_e5-f6']);
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
@@ -534,7 +545,7 @@ function mcpBodyOfSize(int $bytes): string
 }
 
 it('logs nothing for a body larger than the MCP server reads', function(?int $contentLength, int $bytes, int $rows) {
-    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpSignIn(Mcp::admin());
     mcpRequest($bytes > 0 ? mcpBodyOfSize($bytes) : rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     if ($contentLength !== null) {
         $_SERVER['CONTENT_LENGTH'] = (string)$contentLength;
@@ -548,4 +559,24 @@ it('logs nothing for a body larger than the MCP server reads', function(?int $co
     'announced as larger' => [4 * 1024 * 1024 + 1, 0, 0],
     'larger without announcing it' => [null, 4 * 1024 * 1024 + 1, 0],
     'exactly the limit' => [null, 4 * 1024 * 1024, 1],
+]);
+
+it('logs nothing unless Craft authenticated the request with an MCP token', function(bool $identity, bool $scopes) {
+    if ($identity) {
+        Craft::$app->getUser()->setIdentity(Mcp::admin());
+    }
+    if ($scopes) {
+        Craft::$app->get('mcp')->tokenScopes = ['mcp:read', 'mcp:write'];
+    }
+    // Yii follows the override and answers as for a GET, which needs no credentials; the raw method is still POST.
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), ['X-Http-Method-Override' => 'GET']);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    expect(loggedRows())->toBe([]);
+})->with([
+    'no user, no token' => [false, false],
+    'a user without a token' => [true, false],
+    'token scopes without a user' => [false, true],
 ]);
