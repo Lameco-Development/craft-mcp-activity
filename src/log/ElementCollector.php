@@ -29,6 +29,11 @@ final class ElementCollector
     private string $revisionNote = '';
 
     /**
+     * One item per element and action. `elementId` is the changed element itself, so a draft's own
+     * element ID; `draftId` is Craft's ID in the drafts table, not an element ID; `revisionId` is the
+     * revision's element ID. The CP resolves a draft by its `elementId` and a revision by its
+     * `revisionId` (R26, R28).
+     *
      * @var array<string, array{elementId:int, canonicalId:int, draftId:?int, ownerId:?int, siteId:?int, type:string, action:string, revisionId:?int}>
      */
     private array $items = [];
@@ -72,6 +77,7 @@ final class ElementCollector
 
     /**
      * @return list<array{elementId:int, canonicalId:int, draftId:?int, ownerId:?int, siteId:?int, type:string, action:string, revisionId:?int}>
+     *         the items as described at $items: `draftId` from the drafts table, `revisionId` an element ID
      */
     public function stop(): array
     {
@@ -233,11 +239,13 @@ final class ElementCollector
         $this->items[$key] = [
             'elementId' => $elementId,
             'canonicalId' => (int)($element->getCanonicalId() ?? $elementId),
+            // The drafts table's ID; the draft's element ID is `elementId`, by which the CP finds it (R28).
             'draftId' => $element->draftId,
             'ownerId' => $element instanceof NestedElementInterface ? $element->getOwnerId() : null,
             'siteId' => $element->siteId,
             'type' => $element::class,
             'action' => $action,
+            // The revision's element ID, unlike `draftId`.
             'revisionId' => $action === self::ACTION_SAVED ? ($this->revisionIds[$elementId] ?? null) : null,
         ];
     }
