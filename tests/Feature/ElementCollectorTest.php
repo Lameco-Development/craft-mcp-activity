@@ -256,3 +256,37 @@ it('keeps revision notes that were already set', function() {
 
     expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Fixed a typo');
 });
+
+it('marks the note Craft generates when applying a draft without notes', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)');
+});
+
+it('keeps the notes of an applied draft', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    // Notes that read like Craft's generated text still belong to the draft.
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1, null, 'Applied “Draft 1”');
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});

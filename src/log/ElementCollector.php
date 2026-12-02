@@ -5,8 +5,10 @@ namespace lameco\mcpactivity\log;
 use Craft;
 use craft\base\ElementInterface;
 use craft\base\NestedElementInterface;
+use craft\events\DraftEvent;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
+use craft\services\Drafts;
 use craft\services\Elements;
 use craft\services\Revisions;
 
@@ -43,6 +45,13 @@ final class ElementCollector
      */
     private array $appliedDraftIds = [];
 
+    /**
+     * The note Craft writes when it applies a draft that has no notes of its own.
+     *
+     * @var array<int, string> generated note by canonical ID
+     */
+    private array $generatedApplyNotes = [];
+
     public function start(?string $noteLabel): void
     {
         if ($this->collecting) {
@@ -54,10 +63,12 @@ final class ElementCollector
         $this->items = [];
         $this->revisionIds = [];
         $this->appliedDraftIds = [];
+        $this->generatedApplyNotes = [];
 
         // Element::$revisionNotes cannot be read from outside, so the note goes on Craft's own
         // revision event, which carries the notes createRevision() is about to store.
         Craft::$app->getRevisions()->on(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
+        Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
         $elements = Craft::$app->getElements();
         $elements->on(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->on(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -74,6 +85,7 @@ final class ElementCollector
         }
 
         Craft::$app->getRevisions()->off(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
+        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
         $elements = Craft::$app->getElements();
         $elements->off(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->off(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -84,6 +96,7 @@ final class ElementCollector
         $this->items = [];
         $this->revisionIds = [];
         $this->appliedDraftIds = [];
+        $this->generatedApplyNotes = [];
 
         return $items;
     }
@@ -95,6 +108,36 @@ final class ElementCollector
     {
         if ($event->revisionNotes === null || $event->revisionNotes === '') {
             $event->revisionNotes = $this->revisionNote;
+            return;
+        }
+
+        $generated = $this->generatedApplyNotes[(int)$event->canonical->id] ?? null;
+        if ($generated !== null && $event->revisionNotes === $generated) {
+            $event->revisionNotes .= ' · ' . $this->revisionNote;
+        }
+    }
+
+    /**
+     * Applying a draft always passes notes to its revision, so a draft without notes of its own
+     * gets Craft's `Applied “{name}”` text. Only that generated text is marked; the draft is the
+     * evidence, since a draft's own notes can read the same.
+     *
+     * @internal
+     */
+    public function handleBeforeApplyDraft(DraftEvent $event): void
+    {
+        try {
+            $draft = $event->draft;
+            // The event carries the draft's own name and notes (its DraftBehavior), which
+            // applyDraft() reads too.
+            if ($draft === null || $draft->id === $event->canonical->id || ($event->draftNotes ?? '') !== '') {
+                return;
+            }
+
+            // Same call as Drafts::applyDraft(), so the text matches in the current language.
+            $this->generatedApplyNotes[(int)$event->canonical->id] = Craft::t('app', 'Applied “{name}”', ['name' => $event->draftName]);
+        } catch (\Throwable $e) {
+            Craft::error('Could not note an applied draft: ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
