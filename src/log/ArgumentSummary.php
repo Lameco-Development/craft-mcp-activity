@@ -53,7 +53,8 @@ final class ArgumentSummary
                 return $summary;
             }
 
-            $summary = array_map(fn() => ['truncated' => true], $arguments);
+            // From the summary, not the arguments: its keys already passed the key rule.
+            $summary = array_map(fn() => ['truncated' => true], $summary);
 
             // Thousands of top-level keys can exceed the cap on their own.
             return $this->fits($summary) ? $summary : ['truncated' => true];

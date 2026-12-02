@@ -172,6 +172,13 @@ it('handles missing, list and deeply nested arguments within the size cap', func
     expect($summary->summarize($manyKeys))->toBe(['truncated' => true]);
 });
 
+it('keeps a key that is not a plain name out of the size-capped summary', function() {
+    expect((new ArgumentSummary())->summarize([
+        'entryIds' => range(1, 3000),
+        'note: call 0612345678' => range(1, 3000),
+    ]))->toBe(['entryIds' => ['truncated' => true], '#1' => ['truncated' => true]]);
+});
+
 it('hashes with the security key', function() {
     $s = new ArgumentSummary();
     expect($s->hash(['a' => 'b']))->toBe($s->hash(['a' => 'b']))
