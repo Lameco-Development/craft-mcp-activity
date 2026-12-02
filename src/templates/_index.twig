@@ -1,0 +1,100 @@
+{% extends '_layouts/cp' %}
+{% import '_includes/forms.twig' as forms %}
+
+{% set title = 'MCP activity'|t('mcp-activity') %}
+
+{% do view.registerAssetBundle('craft\\web\\assets\\admintable\\AdminTableAsset') -%}
+
+{% set anyOption = [{label: 'All'|t('mcp-activity'), value: ''}] %}
+
+{% block content %}
+    <form method="get" action="{{ formAction }}" class="flex flex-wrap" style="align-items: flex-end; margin-bottom: var(--l);">
+        {% for name, value in formParams %}
+            {{ hiddenInput(name, value) }}
+        {% endfor %}
+        {{ forms.selectField({
+            label: 'User'|t('mcp-activity'),
+            name: 'userId',
+            options: anyOption|merge(users|map((label, id) => {label: label, value: id})|values),
+            value: filters.userId,
+        }) }}
+        {{ forms.selectField({
+            label: 'App (reported by the app)'|t('mcp-activity'),
+            name: 'client',
+            options: anyOption|merge(clients|map(name => {label: name, value: name})),
+            value: filters.client,
+        }) }}
+        {{ forms.selectField({
+            label: 'Tool'|t('mcp-activity'),
+            name: 'capability',
+            options: anyOption|merge(capabilities|map(name => {label: name, value: name})),
+            value: filters.capability,
+        }) }}
+        {{ forms.selectField({
+            label: 'Outcome'|t('mcp-activity'),
+            name: 'outcome',
+            options: anyOption|merge(outcomes|map((label, value) => {label: label, value: value})|values),
+            value: filters.outcome,
+        }) }}
+        {{ forms.textField({
+            label: 'From'|t('mcp-activity'),
+            type: 'date',
+            name: 'from',
+            value: filters.from,
+        }) }}
+        {{ forms.textField({
+            label: 'To'|t('mcp-activity'),
+            type: 'date',
+            name: 'to',
+            value: filters.to,
+        }) }}
+        {{ forms.textField({
+            label: 'Element ID'|t('mcp-activity'),
+            type: 'number',
+            name: 'elementId',
+            value: filters.elementId,
+            size: 8,
+        }) }}
+        <div class="field">
+            <button type="submit" class="btn submit">{{ 'Apply filters'|t('mcp-activity') }}</button>
+            <a class="btn" href="{{ url('mcp-activity') }}">{{ 'Clear'|t('mcp-activity') }}</a>
+        </div>
+    </form>
+
+    <div id="mcp-activity-table"></div>
+{% endblock %}
+
+{% js %}
+    (() => {
+        const filters = {{ filters|json_encode|raw }};
+        // The URL's search applies to the first load only, so clearing the table's own search box shows everything.
+        let initialSearch = filters.search;
+        delete filters.search;
+
+        new Craft.VueAdminTable({
+            container: '#mcp-activity-table',
+            tableDataEndpoint: 'mcp-activity/activity/table-data',
+            perPage: 50,
+            search: true,
+            emptyMessage: {{ 'No MCP calls logged yet.'|t('mcp-activity')|json_encode|raw }},
+            columns: [
+                { name: '__slot:title', title: {{ 'Date'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'user', title: {{ 'User'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'app', title: {{ 'App'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'method', title: {{ 'Method'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'capability', title: {{ 'Tool'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'outcome', title: {{ 'Outcome'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'elements', title: {{ 'Elements'|t('mcp-activity')|json_encode|raw }} },
+                { name: 'duration', title: {{ 'Duration'|t('mcp-activity')|json_encode|raw }} },
+            ],
+            onQueryParams: (params) => {
+                Object.assign(params, filters);
+                if (initialSearch && !params.search) {
+                    params.search = initialSearch;
+                }
+                initialSearch = null;
+                return params;
+            },
+        });
+    })();
+{% endjs %}

@@ -1,0 +1,69 @@
+{% set rows = [
+    {label: 'Date'|t('mcp-activity'), value: date},
+    {label: 'User'|t('mcp-activity'), html: userHtml},
+    {label: 'App'|t('mcp-activity'), value: appLabel},
+    {label: 'Client info'|t('mcp-activity'), value: clientInfoLabel},
+    {label: 'OAuth client ID'|t('mcp-activity'), value: call.oauthClientId},
+    {label: 'Session ID'|t('mcp-activity'), value: call.sessionId},
+    {label: 'Request ID'|t('mcp-activity'), value: call.requestUid},
+    {label: 'Method'|t('mcp-activity'), value: call.method},
+    {label: 'Tool'|t('mcp-activity'), value: call.capability},
+    {label: 'Outcome'|t('mcp-activity'), value: outcomeLabel},
+    {label: 'Error'|t('mcp-activity'), value: call.errorMessage},
+    {label: 'Duration'|t('mcp-activity'), value: call.durationMs is not null ? '{ms} ms'|t('mcp-activity', {ms: call.durationMs}) : null},
+    {label: 'Arguments hash'|t('mcp-activity'), value: call.argumentsHash},
+] %}
+
+<table class="data fullwidth">
+    <tbody>
+        {% for row in rows %}
+            <tr>
+                <th scope="row" class="light">{{ row.label }}</th>
+                <td>
+                    {%- if row.html is defined -%}
+                        {{ row.html|raw }}
+                    {%- elseif row.value is not same as(null) and row.value is not same as('') -%}
+                        {{ row.value }}
+                    {%- else -%}
+                        <span class="light">–</span>
+                    {%- endif -%}
+                </td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<h2 style="margin-top: var(--xl);">{{ 'Arguments'|t('mcp-activity') }}</h2>
+{% if argumentsJson is not null %}
+    <pre class="code" style="white-space: pre-wrap;"><code>{{ argumentsJson }}</code></pre>
+{% else %}
+    <p class="light">{{ 'No arguments were logged.'|t('mcp-activity') }}</p>
+{% endif %}
+
+<h2 style="margin-top: var(--xl);">{{ 'Elements'|t('mcp-activity') }}</h2>
+{% if elements is not empty %}
+    <table class="data fullwidth">
+        <thead>
+            <tr>
+                <th scope="col">{{ 'Action'|t('mcp-activity') }}</th>
+                <th scope="col">{{ 'Element'|t('mcp-activity') }}</th>
+                <th scope="col">{{ 'Draft'|t('mcp-activity') }}</th>
+                <th scope="col">{{ 'Revision'|t('mcp-activity') }}</th>
+                <th scope="col">{{ 'Site'|t('mcp-activity') }}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for element in elements %}
+                <tr>
+                    <td>{{ element.action }}</td>
+                    <td>{{ element.elementHtml|raw }}</td>
+                    <td>{{ element.draftHtml ? element.draftHtml|raw : '–' }}</td>
+                    <td>{{ element.revisionHtml ? element.revisionHtml|raw : '–' }}</td>
+                    <td>{{ element.site ?? '–' }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p class="light">{{ 'This call changed no elements.'|t('mcp-activity') }}</p>
+{% endif %}
