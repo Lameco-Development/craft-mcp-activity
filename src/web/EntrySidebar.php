@@ -29,7 +29,7 @@ class EntrySidebar
     private const PAGE_SIZE = 25;
 
     /**
-     * How many calls the panel reads at most (R43): each read scans the log's JSON, which no index serves, so a
+     * How many calls the panel counts at most (R43): each read scans the log's JSON, which no index serves, so a
      * longer run shows its count as at least this many.
      */
     private const MAX_CALLS = 100;
@@ -86,8 +86,9 @@ class EntrySidebar
 
     /**
      * The latest events, newest first, with consecutive identical events merged into one row: at most LIMIT rows,
-     * each shown with the time of its latest event. When the reads stop at MAX_CALLS, the last row's run may go on,
-     * and it is marked as capped.
+     * each shown with the time of its latest event. When more than MAX_CALLS calls exist, the last row's run may go
+     * on: it is left out when rows above it are complete, as its count is unknown, and marked as capped when it is
+     * the only row.
      *
      * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}>
      */
@@ -97,9 +98,20 @@ class EntrySidebar
         $beforeId = null;
         $read = 0;
         do {
-            $calls = $this->repository->forElement($canonicalId, self::PAGE_SIZE, $beforeId);
-            $read += count($calls);
+            // One call past the cap tells whether more exist, so a log of exactly MAX_CALLS calls counts in full.
+            $limit = min(self::PAGE_SIZE, self::MAX_CALLS + 1 - $read);
+            $calls = $this->repository->forElement($canonicalId, $limit, $beforeId);
             foreach ($calls as $call) {
+                if ($read === self::MAX_CALLS) {
+                    if (count($rows) > 1) {
+                        array_pop($rows);
+                    } elseif ($rows !== []) {
+                        $rows[0]['isCapped'] = true;
+                    }
+
+                    return $rows;
+                }
+                $read++;
                 $beforeId = (int)$call['id'];
                 $date = DateTimeHelper::toDateTime($call['dateCreated']);
                 if ($date === false) {
@@ -120,12 +132,7 @@ class EntrySidebar
                     $rows[] = ['key' => $key, 'call' => $call, 'item' => $item, 'date' => $date, 'count' => 1, 'isCapped' => false];
                 }
             }
-        } while (count($calls) === self::PAGE_SIZE && $read < self::MAX_CALLS);
-
-        $last = array_key_last($rows);
-        if ($last !== null && count($calls) === self::PAGE_SIZE) {
-            $rows[$last]['isCapped'] = true;
-        }
+        } while (count($calls) === $limit);
 
         return $rows;
     }

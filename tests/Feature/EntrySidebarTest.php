@@ -736,6 +736,54 @@ it('keeps the ellipsis of a cut app name on the line of the character before it'
         ->and(entrySidebarPieces($app[0]))->toBe([str_repeat('a', 22), str_repeat('a', 7) . '.…']);
 });
 
+it('shows a run of exactly 100 calls with its exact count', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    for ($i = 0; $i < 100; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), ['elements' => [entrySidebarItem($entry)]]);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe(["editor saved\u{00A0}(100×)"]);
+});
+
+it('leaves out a run the 100-call cap cuts off after complete rows', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    // Oldest first: 5 saves by another user, 39 saves, then 60 draft edits; the cap cuts the oldest run after its first call.
+    $calls = [
+        ...array_fill(0, 5, ['userLabel' => 'writer', 'elements' => [entrySidebarItem($entry)]]),
+        ...array_fill(0, 39, ['elements' => [entrySidebarItem($entry)]]),
+        ...array_fill(0, 60, ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]),
+    ];
+    foreach ($calls as $i => $overrides) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), $overrides);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe([
+        "editor edited a draft\u{00A0}(60×)",
+        "editor saved\u{00A0}(39×)",
+    ]);
+});
+
 it('hides the panel while Craft\'s MCP server is off', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
