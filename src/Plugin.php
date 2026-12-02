@@ -52,18 +52,30 @@ class Plugin extends BasePlugin
             $event->rules['mcp-activity/<id:\\d+>'] = 'mcp-activity/activity/view';
         });
 
-        Event::on(Entry::class, Element::EVENT_DEFINE_SIDEBAR_HTML, function(DefineHtmlEvent $event) {
-            /** @var Entry $entry */
-            $entry = $event->sender;
+        $this->registerEntrySidebar();
+    }
 
-            // The panel is extra information; failing to render it must not break editing the entry.
-            try {
-                if ($entry->id !== null && self::isMcpEnabled() && Craft::$app->getUser()->checkPermission(self::PERMISSION_ACCESS)) {
-                    $event->html .= Craft::$container->get(EntrySidebar::class)->html($entry);
+    /**
+     * Adds the MCP activity panel to the entry edit sidebar, below the blocks of other plugins.
+     */
+    public function registerEntrySidebar(): void
+    {
+        // Handlers run in the order they were added, and plugins add theirs during init or, like SEOmatic,
+        // in a Plugins::EVENT_AFTER_LOAD_PLUGINS listener. Craft's init event fires after both.
+        Craft::$app->onInit(function() {
+            Event::on(Entry::class, Element::EVENT_DEFINE_SIDEBAR_HTML, function(DefineHtmlEvent $event) {
+                /** @var Entry $entry */
+                $entry = $event->sender;
+
+                // The panel is extra information; failing to render it must not break editing the entry.
+                try {
+                    if ($entry->id !== null && self::isMcpEnabled() && Craft::$app->getUser()->checkPermission(self::PERMISSION_ACCESS)) {
+                        $event->html .= Craft::$container->get(EntrySidebar::class)->html($entry);
+                    }
+                } catch (\Throwable $e) {
+                    Craft::error('Rendering the MCP activity sidebar failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
                 }
-            } catch (\Throwable $e) {
-                Craft::error('Rendering the MCP activity sidebar failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
-            }
+            });
         });
     }
 

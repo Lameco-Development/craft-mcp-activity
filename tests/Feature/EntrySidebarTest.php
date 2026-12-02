@@ -478,3 +478,43 @@ it('renders the panel as one of Craft\'s headed sidebar blocks', function() {
         // Craft's .meta > .data rows put a 132px label beside the value, which squeezes a stacked event.
         ->and(entrySidebarNodes($children[1], './*[contains(concat(" ", @class, " "), " data ") or contains(concat(" ", @class, " "), " field ")]'))->toBe([]);
 });
+
+it('places the panel after the sidebar blocks other plugins register while plugins load', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    // Replays application start-up: this plugin's init, then another plugin's sidebar handler
+    // registered later in the same start-up, then Craft's end of initialisation.
+    $classEvents = new ReflectionProperty(yii\base\Event::class, '_events');
+    $appEvents = new ReflectionProperty(yii\base\Component::class, '_events');
+    $initialized = new ReflectionProperty(craft\web\Application::class, '_isInitialized');
+    $savedClassEvents = $classEvents->getValue();
+    $savedAppEvents = $appEvents->getValue(Craft::$app);
+    try {
+        // Start-up already ran in this test app: drop its sidebar handlers and init callbacks before replaying it.
+        yii\base\Event::off(Entry::class, craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML);
+        Craft::$app->off(craft\web\Application::EVENT_INIT);
+        $initialized->setValue(Craft::$app, false);
+        lameco\mcpactivity\Plugin::getInstance()->registerEntrySidebar();
+        yii\base\Event::on(Entry::class, craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML, function(craft\events\DefineHtmlEvent $event) {
+            $event->html .= '<fieldset id="other-plugin-sidebar"></fieldset>';
+        });
+        $initialized->setValue(Craft::$app, true);
+        Craft::$app->trigger(craft\web\Application::EVENT_INIT);
+
+        entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        $classEvents->setValue(null, $savedClassEvents);
+        $appEvents->setValue(Craft::$app, $savedAppEvents);
+        $initialized->setValue(Craft::$app, true);
+    }
+
+    expect($panel)->not->toBeNull();
+    $ids = array_map(
+        fn(DOMElement $node) => $node->getAttribute('id'),
+        entrySidebarNodes($panel, '//*[@id="other-plugin-sidebar" or @id="mcp-activity-sidebar"]'),
+    );
+    expect($ids)->toBe(['other-plugin-sidebar', 'mcp-activity-sidebar']);
+});
