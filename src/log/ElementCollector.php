@@ -5,12 +5,10 @@ namespace lameco\mcpactivity\log;
 use Craft;
 use craft\base\ElementInterface;
 use craft\base\NestedElementInterface;
-use craft\events\BulkOpEvent;
+use craft\behaviors\DraftBehavior;
 use craft\events\DeleteElementEvent;
-use craft\events\DraftEvent;
 use craft\events\ElementEvent;
 use craft\events\RevisionEvent;
-use craft\services\Drafts;
 use craft\services\Elements;
 use craft\services\Revisions;
 
@@ -50,18 +48,6 @@ final class ElementCollector
      */
     private array $applyDeletionIds = [];
 
-    /**
-     * Applies of drafts without notes of their own that are still running, innermost last, each
-     * with the note Craft generates for it and the transaction depth its event fired at.
-     *
-     * Drafts::applyDraft() wraps everything after its before event in a transaction, so while an
-     * apply runs every event inside it fires deeper than that depth. An apply that throws fires no
-     * after event; once any later event fires at or above its depth, it has ended.
-     *
-     * @var list<array{draft:ElementInterface, note:string, depth:int}>
-     */
-    private array $activeApplies = [];
-
     public function start(?string $noteLabel): void
     {
         if ($this->collecting) {
@@ -73,15 +59,11 @@ final class ElementCollector
         $this->items = [];
         $this->revisionIds = [];
         $this->applyDeletionIds = [];
-        $this->activeApplies = [];
 
         // Element::$revisionNotes cannot be read from outside, so the note goes on Craft's own
         // revision event, which carries the notes createRevision() is about to store.
         Craft::$app->getRevisions()->on(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
-        Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
-        Craft::$app->getDrafts()->on(Drafts::EVENT_AFTER_APPLY_DRAFT, [$this, 'handleAfterApplyDraft']);
         $elements = Craft::$app->getElements();
-        $elements->on(Elements::EVENT_BEFORE_BULK_OP, [$this, 'handleBeforeBulkOp']);
         $elements->on(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->on(Elements::EVENT_BEFORE_DELETE_ELEMENT, [$this, 'handleBeforeDelete']);
         $elements->on(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -98,10 +80,7 @@ final class ElementCollector
         }
 
         Craft::$app->getRevisions()->off(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
-        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
-        Craft::$app->getDrafts()->off(Drafts::EVENT_AFTER_APPLY_DRAFT, [$this, 'handleAfterApplyDraft']);
         $elements = Craft::$app->getElements();
-        $elements->off(Elements::EVENT_BEFORE_BULK_OP, [$this, 'handleBeforeBulkOp']);
         $elements->off(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->off(Elements::EVENT_BEFORE_DELETE_ELEMENT, [$this, 'handleBeforeDelete']);
         $elements->off(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -112,93 +91,41 @@ final class ElementCollector
         $this->items = [];
         $this->revisionIds = [];
         $this->applyDeletionIds = [];
-        $this->activeApplies = [];
 
         return $items;
     }
 
     /**
+     * Applying a draft always passes notes to its revision, so a draft without notes of its own
+     * gets Craft's `Applied “{name}”` text; only that generated text is marked. The draft is the
+     * evidence, since a draft's own notes or a later save's notes can read the same.
+     *
      * @internal
      */
     public function handleBeforeCreateRevision(RevisionEvent $event): void
     {
-        if ($event->revisionNotes === null || $event->revisionNotes === '') {
-            $event->revisionNotes = $this->revisionNote;
-            return;
-        }
-
-        $this->forgetEndedApplies();
-        // Applying a draft saves the canonical element as a duplicate of that draft object, and
-        // its revision is created inside that save.
-        $source = $event->canonical->duplicateOf;
-        for ($i = count($this->activeApplies) - 1; $i >= 0; $i--) {
-            if ($this->activeApplies[$i]['draft'] !== $source) {
-                continue;
-            }
-            if ($event->revisionNotes === $this->activeApplies[$i]['note']) {
-                $event->revisionNotes .= ' · ' . $this->revisionNote;
-            }
-            // One apply creates one revision of its canonical element.
-            array_splice($this->activeApplies, $i, 1);
-            return;
-        }
-    }
-
-    /**
-     * Applying a draft always passes notes to its revision, so a draft without notes of its own
-     * gets Craft's `Applied “{name}”` text. Only that generated text is marked; the draft is the
-     * evidence, since a draft's own notes can read the same.
-     *
-     * @internal
-     */
-    public function handleBeforeApplyDraft(DraftEvent $event): void
-    {
         try {
-            $this->forgetEndedApplies();
-            $draft = $event->draft;
-            // Applying the same draft object again means its earlier apply has ended.
-            $this->activeApplies = array_values(array_filter(
-                $this->activeApplies,
-                fn(array $apply) => $apply['draft'] !== $draft,
-            ));
-            // The event carries the draft's own name and notes (its DraftBehavior), which
-            // applyDraft() reads too.
-            if ($draft === null || $draft->id === $event->canonical->id || ($event->draftNotes ?? '') !== '') {
+            if ($event->revisionNotes === null || $event->revisionNotes === '') {
+                $event->revisionNotes = $this->revisionNote;
                 return;
             }
 
-            $this->activeApplies[] = [
-                // Drafts::applyDraft() passes this same draft object to updateCanonicalElement().
-                'draft' => $draft,
-                // Same call as Drafts::applyDraft(), so the text matches in the current language.
-                'note' => Craft::t('app', 'Applied “{name}”', ['name' => $event->draftName]),
-                'depth' => $this->transactionDepth(),
-            ];
+            // Drafts::applyDraft() saves the canonical element as a duplicate of the draft, and
+            // its revision is created inside that save.
+            $draft = $event->canonical->duplicateOf;
+            // The draft's name and notes live on its DraftBehavior, which applyDraft() reads too.
+            $behavior = $draft?->getIsDraft() ? $draft->getBehavior('draft') : null;
+            if (!$behavior instanceof DraftBehavior || ($behavior->draftNotes ?? '') !== '') {
+                return;
+            }
+
+            // Same call as Drafts::applyDraft(), so the text matches in the current language.
+            if ($event->revisionNotes === Craft::t('app', 'Applied “{name}”', ['name' => $behavior->draftName])) {
+                $event->revisionNotes .= ' · ' . $this->revisionNote;
+            }
         } catch (\Throwable $e) {
-            Craft::error('Could not note an applied draft: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not note a revision: ' . $e->getMessage(), 'mcp-activity');
         }
-    }
-
-    /**
-     * @internal
-     */
-    public function handleAfterApplyDraft(DraftEvent $event): void
-    {
-        $this->activeApplies = array_values(array_filter(
-            $this->activeApplies,
-            fn(array $apply) => $apply['draft'] !== $event->draft,
-        ));
-    }
-
-    /**
-     * Elements::duplicateElement(), which updateCanonicalElement() calls, starts a bulk operation
-     * before its own transaction when none is running, so this fires at its caller's depth.
-     *
-     * @internal
-     */
-    public function handleBeforeBulkOp(BulkOpEvent $event): void
-    {
-        $this->forgetEndedApplies();
     }
 
     /**
@@ -279,22 +206,6 @@ final class ElementCollector
         } catch (\Throwable $e) {
             Craft::error('Could not collect a restored element: ' . $e->getMessage(), 'mcp-activity');
         }
-    }
-
-    private function forgetEndedApplies(): void
-    {
-        $depth = $this->transactionDepth();
-        $this->activeApplies = array_values(array_filter(
-            $this->activeApplies,
-            fn(array $apply) => $apply['depth'] < $depth,
-        ));
-    }
-
-    private function transactionDepth(): int
-    {
-        $transaction = Craft::$app->getDb()->getTransaction();
-
-        return $transaction === null ? 0 : $transaction->level;
     }
 
     private function linkRevision(ElementInterface $revision): void

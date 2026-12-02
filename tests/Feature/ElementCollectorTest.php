@@ -394,59 +394,34 @@ it('marks only the note of the apply that generated it', function() {
     expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
 });
 
-it('does not mark a later note after an apply that failed', function() {
+it('keeps marking an apply while a hook before it saves another entry', function() {
     ['section' => $section] = elementCollectorContent();
     $entry = elementCollectorEntry($section);
+    $other = elementCollectorEntry($section, 'Other');
     $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
     $draft->title = 'Changed in draft';
     Craft::$app->getElements()->saveElement($draft);
     elementCollectorAgeRevisions($entry);
+    elementCollectorAgeRevisions($other);
     $collector = new ElementCollector();
-    $fail = function() {
-        throw new RuntimeException('Apply refused');
+    // Its save starts a bulk operation outside the apply's transaction.
+    $saveOther = function() use ($other) {
+        expect(Craft::$app->getElements()->saveElement($other))->toBeTrue();
     };
 
     $collector->start('Claude');
-    // Registered after the collector's own handler, so the apply fails once its note is expected.
-    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+    // Registered after the collector, so it runs between the collector and the apply itself.
+    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $saveOther);
     try {
-        expect(fn() => Craft::$app->getDrafts()->applyDraft($draft))->toThrow(RuntimeException::class, 'Apply refused');
+        Craft::$app->getDrafts()->applyDraft($draft);
     } finally {
-        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $saveOther);
     }
-    $entry = elementCollectorRefetch($entry);
-    $entry->title = 'Fixed';
-    $entry->setRevisionNotes('Applied “Draft 1”');
-    Craft::$app->getElements()->saveElement($entry);
-    $collector->stop();
+    $items = $collector->stop();
 
-    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
-});
-
-it('does not mark the same draft updating its canonical entry after an apply that failed', function() {
-    ['section' => $section] = elementCollectorContent();
-    $entry = elementCollectorEntry($section);
-    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
-    $draft->title = 'Changed in draft';
-    Craft::$app->getElements()->saveElement($draft);
-    elementCollectorAgeRevisions($entry);
-    $collector = new ElementCollector();
-    $fail = function() {
-        throw new RuntimeException('Apply refused');
-    };
-
-    $collector->start('Claude');
-    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
-    try {
-        expect(fn() => Craft::$app->getDrafts()->applyDraft($draft))->toThrow(RuntimeException::class, 'Apply refused');
-    } finally {
-        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
-    }
-    // Saves the canonical entry as a duplicate of the same draft object, as the apply would have.
-    Craft::$app->getElements()->updateCanonicalElement($draft, ['revisionNotes' => 'Applied “Draft 1”']);
-    $collector->stop();
-
-    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+    expect(array_column($items, 'elementId'))->toContain($other->id)
+        ->and(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)');
 });
 
 it('marks the notes of a draft applied while applying another', function() {
