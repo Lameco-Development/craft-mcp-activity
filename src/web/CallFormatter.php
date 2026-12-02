@@ -62,13 +62,15 @@ class CallFormatter
             $user = $this->users[$userId];
         }
 
-        return $user !== null
+        // A chip shows the user's current name and links to their account, which only users who may view them should see.
+        return $user !== null && $this->canView($user)
             ? Cp::elementChipHtml($user, ['hyperlink' => true])
             : Html::encode((string)$call['userLabel']);
     }
 
     /**
-     * A native chip linking to the element while it exists, a plain label once it is gone.
+     * A native chip linking to the element while it exists, a plain label once it is gone, and only
+     * its type and ID for a viewer who may not view it: its title alone can be confidential.
      */
     public function elementHtml(string $type, int $id, ?int $siteId): string
     {
@@ -84,6 +86,10 @@ class CallFormatter
         }
 
         if ($element !== null) {
+            if (!$this->canView($element)) {
+                return Html::encode(Craft::t('mcp-activity', '{type} #{id}', ['type' => $type::displayName(), 'id' => $id]));
+            }
+
             return Cp::elementChipHtml($element, ['hyperlink' => true]);
         }
 
@@ -91,5 +97,12 @@ class CallFormatter
             'type' => $isElementType ? $type::displayName() : $type,
             'id' => $id,
         ]));
+    }
+
+    private function canView(ElementInterface $element): bool
+    {
+        $viewer = Craft::$app->getUser()->getIdentity();
+
+        return $viewer !== null && Craft::$app->getElements()->canView($element, $viewer);
     }
 }

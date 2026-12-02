@@ -345,3 +345,35 @@ it('matches a stored app label with surrounding spaces by its exact option value
 
     expect(array_column($rows, 'id'))->toBe([$spaced]);
 });
+
+it('names elements and users the viewer may not view only by type and ID', function() {
+    $case = activityScreensCase();
+    $entry = activityScreensEntry();
+    $entry->title = 'Opening hours (changed)';
+    expect(Craft::$app->getElements()->saveElement($entry))->toBeTrue();
+    $revision = $entry->getCurrentRevision();
+    $author = UserFactory::factory()->set('active', true)->create();
+    $id = activityScreensCall([
+        'userId' => $author->id,
+        'userLabel' => 'stored-label',
+        'elements' => [
+            ['elementId' => $entry->id, 'canonicalId' => $entry->id, 'draftId' => null, 'ownerId' => null, 'siteId' => $entry->siteId, 'type' => Entry::class, 'action' => 'saved', 'revisionId' => $revision->id],
+        ],
+    ]);
+    // Access to the log, but no rights on the entry's section and none to view users.
+    $viewer = UserFactory::factory()->set('active', true)->create();
+    Craft::$app->getUserPermissions()->saveUserPermissions($viewer->id, ['accessCp', 'accessPlugin-mcp-activity']);
+    $case->actingAs($viewer);
+
+    $html = $case->get("/admin/mcp-activity/$id")->assertOk()->content;
+    $elements = substr($html, (int)strpos($html, 'class="data fullwidth"', (int)strpos($html, 'class="data fullwidth"') + 1));
+
+    expect($html)->toContain('stored-label')
+        ->not->toContain('data-id="' . $author->id . '"')
+        ->not->toContain('Opening hours')
+        ->not->toContain(htmlspecialchars((string)$entry->getCpEditUrl()))
+        ->not->toContain(htmlspecialchars((string)$revision->getCpEditUrl()))
+        ->and($elements)->toContain("Entry #$entry->id")
+        ->toContain("Entry #$revision->id")
+        ->not->toContain('data-id="' . $entry->id . '"');
+});

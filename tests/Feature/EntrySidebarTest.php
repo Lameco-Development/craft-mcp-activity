@@ -276,3 +276,28 @@ it('stops at 25 events when a call names the entry more than once', function() {
     expect($events)->toHaveCount(25)
         ->and(preg_replace('/\s+/', ' ', trim($events[24]->textContent)))->toContain('edited a draft');
 });
+
+it('names a draft and a user the viewer may not view only by type and ID', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $author = UserFactory::factory()->set('active', true)->create();
+    // Another user's draft, which the viewer's rights (no viewPeerEntryDrafts) do not let them see.
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $author->id, 'Secret draft name');
+    entrySidebarCall('2026-11-28 10:00', [
+        'userId' => $author->id,
+        'userLabel' => 'stored-label',
+        'elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])],
+    ]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $html = $panel->ownerDocument->saveHTML($panel);
+    expect($html)->toContain('stored-label')
+        ->toContain("Entry #$draft->id")
+        ->not->toContain('data-id="' . $author->id . '"')
+        ->not->toContain('data-id="' . $draft->id . '"')
+        ->not->toContain('Secret draft name')
+        ->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
+});
