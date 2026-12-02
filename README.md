@@ -37,7 +37,7 @@ The screens use Craft's own plugin permission **Access MCP Activity** (`accessPl
 - **MCP activity** in the control panel navigation: every logged call, with filters and a detail screen per call;
 - an **MCP activity** panel in the sidebar of each entry the calls changed.
 
-Elements and users the viewer may not view in Craft are shown by type and ID only.
+Elements the viewer may not view in Craft are shown by type and ID only; a user they may not view is shown by the username stored with the call, without a link to the account.
 
 ## What is logged
 
