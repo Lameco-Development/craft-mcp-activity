@@ -24,6 +24,11 @@ pest()->extend(TestCase::class)->use(RefreshesDatabase::class)
         // A test database that installed the plugin before its latest migrations gets them now.
         $plugin = Craft::$app->getPlugins()->getPlugin('mcp-activity');
         $plugin->getMigrator()->up();
+        // The plugin is still unreleased, so its schema lives in Install alone; a test database
+        // that installed the plugin before that schema existed gets it here.
+        if (!Craft::$app->getDb()->tableExists(lameco\mcpactivity\log\CallRepository::TABLE)) {
+            (new lameco\mcpactivity\migrations\Install())->safeUp();
+        }
         if (Craft::$app->getPlugins()->getStoredPluginInfo($plugin->id)['schemaVersion'] !== $plugin->schemaVersion) {
             Craft::$app->getPlugins()->updatePluginVersionInfo($plugin);
         }
@@ -34,10 +39,7 @@ pest()->extend(TestCase::class)->use(RefreshesDatabase::class)
         // Keep caches local to each test.
         Craft::$app->set('cache', new \yii\caching\ArrayCache());
         // New tests always begin with the shipped settings.
-        $plugin = lameco\mcpactivity\Plugin::getInstance();
-        if ($settings = $plugin->getSettings()) {
-            $plugin->setSettings((new ($settings::class)())->getAttributes());
-        }
+        lameco\mcpactivity\Plugin::getInstance()->setSettings((new lameco\mcpactivity\models\Settings())->getAttributes());
     })
     ->afterEach(function() {
         // craft-pest saves the debug toolbar's data after every test, and its log keeps every
