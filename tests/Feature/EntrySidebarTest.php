@@ -760,6 +760,55 @@ it('never puts a break opportunity in or next to whitespace', function() {
         ->and(str_replace('<wbr>', '', $html))->toBe('ab' . str_repeat(' ', 30) . 'cd ' . str_repeat('x', 30) . "\t" . str_repeat('y', 25) . '.z');
 });
 
+it('shows every complete run when the call past the 100-call cap starts another run', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    // Oldest first: a save by another user, 30 saves, then 70 draft edits; the 101st call is the other user's save.
+    $calls = [
+        ['userLabel' => 'writer', 'elements' => [entrySidebarItem($entry)]],
+        ...array_fill(0, 30, ['elements' => [entrySidebarItem($entry)]]),
+        ...array_fill(0, 70, ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]),
+    ];
+    foreach ($calls as $i => $overrides) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), $overrides);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe([
+        "editor edited a draft\u{00A0}(70×)",
+        "editor saved\u{00A0}(30×)",
+    ]);
+});
+
+it('shows a run of 100 calls with its exact count when an older call starts another run', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 07:00', ['userLabel' => 'writer', 'elements' => [entrySidebarItem($entry)]]);
+    for ($i = 0; $i < 100; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), ['elements' => [entrySidebarItem($entry)]]);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe(["editor saved\u{00A0}(100×)"]);
+});
+
 it('shows a run of exactly 100 calls with its exact count', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);

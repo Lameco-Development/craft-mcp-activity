@@ -86,9 +86,8 @@ class EntrySidebar
 
     /**
      * The latest events, newest first, with consecutive identical events merged into one row: at most LIMIT rows,
-     * each shown with the time of its latest event. When more than MAX_CALLS calls exist, the last row's run may go
-     * on: it is left out when rows above it are complete, as its count is unknown, and marked as capped when it is
-     * the only row.
+     * each shown with the time of its latest event. Past MAX_CALLS calls, the next call with a valid date tells
+     * whether the last row's run goes on.
      *
      * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}>
      */
@@ -102,18 +101,17 @@ class EntrySidebar
             $limit = min(self::PAGE_SIZE, self::MAX_CALLS + 1 - $read);
             $calls = $this->repository->forElement($canonicalId, $limit, $beforeId);
             foreach ($calls as $call) {
-                if ($read === self::MAX_CALLS) {
-                    if (count($rows) > 1) {
-                        array_pop($rows);
-                    } elseif ($rows !== []) {
-                        $rows[0]['isCapped'] = true;
-                    }
-
-                    return $rows;
-                }
-                $read++;
                 $beforeId = (int)$call['id'];
                 $date = DateTimeHelper::toDateTime($call['dateCreated']);
+                if ($read === self::MAX_CALLS) {
+                    $item = $call['elements'][0] ?? null;
+                    if ($date === false || $item === null) {
+                        continue;
+                    }
+
+                    return $this->withoutCutOffRun($rows, $this->mergeKey($date, $call, $item));
+                }
+                $read++;
                 if ($date === false) {
                     continue;
                 }
@@ -133,6 +131,29 @@ class EntrySidebar
                 }
             }
         } while (count($calls) === $limit);
+
+        return $rows;
+    }
+
+    /**
+     * The rows once the first call past MAX_CALLS is known: when it continues the last row, that row's count is
+     * unknown, so it is left out when rows above it are complete and marked as capped when it is the only row.
+     *
+     * @param list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}> $rows
+     * @param list<mixed> $nextKey
+     * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}>
+     */
+    private function withoutCutOffRun(array $rows, array $nextKey): array
+    {
+        $last = array_key_last($rows);
+        if ($last === null || $rows[$last]['key'] !== $nextKey) {
+            return $rows;
+        }
+        if ($last > 0) {
+            array_pop($rows);
+        } else {
+            $rows[0]['isCapped'] = true;
+        }
 
         return $rows;
     }
