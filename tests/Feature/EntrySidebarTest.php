@@ -391,7 +391,7 @@ it('marks each event with a decorative icon for its action', function() {
     }
 
     // The heading carries the clock (history) glyph.
-    $headingSvgs = entrySidebarNodes($panel, './/h2//svg');
+    $headingSvgs = entrySidebarNodes($panel, './legend//svg');
     $clock = $pathData((string)Cp::iconSvg('clock-rotate-left'));
     expect($clock)->not->toBe('')
         ->and($headingSvgs)->toHaveCount(1)
@@ -454,4 +454,27 @@ it('hides the panel while Craft\'s MCP server is off', function() {
     }
 
     expect($panel)->toBeNull();
+});
+
+it('renders the panel as one of Craft\'s headed sidebar blocks', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    // Craft's Status and Sites blocks: a fieldset whose h6 legend sits above a .meta card holding the content.
+    $children = array_values(array_filter(iterator_to_array($panel->childNodes), fn(DOMNode $node) => $node instanceof DOMElement));
+    expect($panel->tagName)->toBe('fieldset')
+        ->and($children)->toHaveCount(2)
+        ->and($children[0]->tagName)->toBe('legend')
+        ->and($children[0]->getAttribute('class'))->toMatch('/(^|\s)h6(\s|$)/')
+        ->and(trim($children[0]->textContent))->toBe('MCP activity')
+        ->and($children[1]->getAttribute('class'))->toMatch('/(^|\s)meta(\s|$)/')
+        ->and(entrySidebarNodes($children[1], './/ul/li'))->toHaveCount(1)
+        ->and(entrySidebarNodes($children[1], './/a[contains(., "View all MCP activity")]'))->toHaveCount(1)
+        // Craft's .meta > .data rows put a 132px label beside the value, which squeezes a stacked event.
+        ->and(entrySidebarNodes($children[1], './*[contains(concat(" ", @class, " "), " data ") or contains(concat(" ", @class, " "), " field ")]'))->toBe([]);
 });
