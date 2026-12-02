@@ -440,6 +440,12 @@ it('reduces every URI in an error to scheme, host and path', function(string $ur
     'apostrophe in userinfo' => ["https://us'er:p@ss@example.test/a?token=x#f", 'https://example.test/a'],
     'opaque URI' => ['craft:entry/12?token=x', 'craft:entry/12'],
     'at sign in the path' => ['https://example.test/team@blue/item', 'https://example.test/team@blue/item'],
+    'URL glued to a label' => ['Resource:https://user:example-password@example.test/a', 'Resource:https://example.test/a'],
+    'URL glued to a word with a query' => ['bad uri:https://user:pw@example.test/a?t=1', 'bad uri:https://example.test/a'],
+    'JSON-escaped slashes' => ['https:\\/\\/user:pw@example.test\\/a', 'https:\\/\\/example.test\\/a'],
+    'leading whitespace' => [' https://user:pw@example.test/a', ' https://example.test/a'],
+    'prefix before the scheme' => ['x:https://user:pw@example.test/a', 'x:https://example.test/a'],
+    'slash inside userinfo' => ['https://user:part/part@example.test/a', 'https://[redacted]'],
 ]);
 
 it('sanitizes an error before cutting it to 500 characters', function() {

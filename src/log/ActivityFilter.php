@@ -230,7 +230,7 @@ final class ActivityFilter extends ActionFilter
                     'sessionId' => $sessionId,
                     'method' => $call->method,
                     'capability' => $this->limit($call->method === 'resources/read' && $call->capability !== null
-                        ? Craft::$container->get(UriSanitizer::class)->sanitize($call->capability)
+                        ? $this->sanitized($call->capability, null)
                         : $call->capability),
                     'outcome' => $call->outcome,
                     'errorMessage' => $this->errorMessage($call->errorMessage),
@@ -313,7 +313,22 @@ final class ActivityFilter extends ActionFilter
             return null;
         }
 
-        return mb_substr(Craft::$container->get(UriSanitizer::class)->sanitizeText($message), 0, self::MAX_ERROR_LENGTH);
+        return mb_substr($this->sanitized($message, ''), 0, self::MAX_ERROR_LENGTH);
+    }
+
+    /**
+     * A text that PCRE could not sanitize is replaced, as it may still hold credentials.
+     */
+    private function sanitized(string $text, ?string $fallback): ?string
+    {
+        $sanitized = Craft::$container->get(UriSanitizer::class)->sanitizeText($text);
+        if ($sanitized === null) {
+            Craft::error('Sanitizing URIs in an MCP call failed: ' . preg_last_error_msg(), 'mcp-activity');
+
+            return $fallback;
+        }
+
+        return $sanitized;
     }
 
     private function limit(mixed $value): ?string

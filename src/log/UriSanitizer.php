@@ -8,40 +8,71 @@ namespace lameco\mcpactivity\log;
 final class UriSanitizer
 {
     /**
-     * A scheme followed by anything up to whitespace: a quote or apostrophe may sit in userinfo,
-     * so it cannot be allowed to end a URI early.
+     * A hierarchical URL anywhere in a text, also glued to a label (`Resource:https://…`) or with
+     * JSON-escaped slashes. It runs up to whitespace: a quote or apostrophe may sit in userinfo,
+     * so it cannot be allowed to end a URL early.
      */
-    private const URI_IN_TEXT = '~(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\S+~';
+    private const HIERARCHICAL_URL = '~([A-Za-z][A-Za-z0-9+.-]*:)(//|\\\\/\\\\/)(\S*)~';
+
+    /**
+     * An opaque `scheme:rest` token; it only applies to tokens that hold no hierarchical URL.
+     */
+    private const OPAQUE_URI = '~(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\S+~';
+
+    private const HAS_HIERARCHICAL_URL = '~[A-Za-z][A-Za-z0-9+.-]*:(//|\\\\/\\\\/)~';
+
+    /**
+     * The authority ends at the first slash, escaped or not; an @ after it belongs to the path.
+     */
+    private const AUTHORITY = '~\A((?:(?!\\\\/)[^/])*)(.*)\z~s';
+
+    private const VALID_AUTHORITY = '~\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?\z~';
 
     private const TRAILING_PUNCTUATION = '.,;:)]}\'"';
 
     /**
-     * Keeps a URI's scheme, host and path, or for an opaque `scheme:rest` URI everything before its query.
+     * Sanitizes every URI in a text, leaving the sentence punctuation that follows it.
+     * Returns null when PCRE fails, so the caller can tell a lost text from an empty one.
      */
-    public function sanitize(string $uri): string
+    public function sanitizeText(string $text): ?string
     {
-        $uri = (string)preg_replace('~[?#].*~s', '', $uri);
-        if (!preg_match('~\A([A-Za-z][A-Za-z0-9+.-]*:)//([^/]*)(.*)\z~s', $uri, $parts)) {
-            return $uri;
+        $text = preg_replace_callback(self::HIERARCHICAL_URL, function(array $match): string {
+            $rest = rtrim($match[3], self::TRAILING_PUNCTUATION);
+
+            return $this->sanitizeUrl($match[1], $match[2], $rest) . substr($match[3], strlen($rest));
+        }, $text);
+        if ($text === null) {
+            return null;
         }
 
-        [, $scheme, $authority, $path] = $parts;
-        // Only the authority can hold userinfo; an @ in the path is part of the path.
-        $at = strrpos($authority, '@');
-        $host = $at === false ? $authority : substr($authority, $at + 1);
+        return preg_replace_callback(self::OPAQUE_URI, function(array $match): string {
+            if (preg_match(self::HAS_HIERARCHICAL_URL, $match[0])) {
+                return $match[0];
+            }
+            $uri = rtrim($match[0], self::TRAILING_PUNCTUATION);
 
-        return $scheme . '//' . preg_replace('~:\d*\z~', '', $host) . $path;
+            return (string)preg_replace('~[?#].*~s', '', $uri) . substr($match[0], strlen($uri));
+        }, $text);
     }
 
     /**
-     * Sanitizes every URI in a text, leaving the sentence punctuation that follows it.
+     * Keeps a URL's scheme, host and path; an authority that is no valid host[:port] once the
+     * userinfo is gone (a password with a raw slash, say) may still hold credentials, so the whole
+     * URL is replaced.
      */
-    public function sanitizeText(string $text): string
+    private function sanitizeUrl(string $scheme, string $separator, string $rest): string
     {
-        return (string)preg_replace_callback(self::URI_IN_TEXT, function(array $match) {
-            $uri = rtrim($match[0], self::TRAILING_PUNCTUATION);
+        $rest = (string)preg_replace('~[?#].*~s', '', $rest);
+        preg_match(self::AUTHORITY, $rest, $parts);
+        $authority = $parts[1] ?? '';
+        $path = $parts[2] ?? '';
 
-            return $this->sanitize($uri) . substr($match[0], strlen($uri));
-        }, $text);
+        $at = strrpos($authority, '@');
+        $host = $at === false ? $authority : substr($authority, $at + 1);
+        if (!preg_match(self::VALID_AUTHORITY, $host)) {
+            return $scheme . $separator . '[redacted]';
+        }
+
+        return $scheme . $separator . preg_replace('~:\d+\z~', '', $host) . $path;
     }
 }
