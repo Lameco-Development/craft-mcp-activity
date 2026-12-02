@@ -24,11 +24,13 @@ final class ArgumentSummary
     private const KIND_TOKEN = 'token';
     private const TOKEN_KEYS = ['type', 'elementType', 'operation', 'mode', 'status'];
     private const PATTERNS = [
-        self::KIND_ID => '/^\d{1,20}$/',
-        self::KIND_UID => '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i',
+        // \z, not $: $ also matches before a final newline.
+        self::KIND_ID => '/^\d{1,20}\z/',
+        self::KIND_UID => '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i',
         // Craft's handle rule, at the length of its handle columns.
-        self::KIND_HANDLE => '/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/',
-        self::KIND_TOKEN => '/^[A-Za-z0-9_.:\\\\\/-]{1,64}$/',
+        self::KIND_HANDLE => '/^[a-zA-Z][a-zA-Z0-9_]{0,63}\z/',
+        // No dots, so an IP address or host name never passes as a token.
+        self::KIND_TOKEN => '/^[A-Za-z][A-Za-z0-9_:\\\\\/-]{0,63}\z/',
     ];
 
     /**
@@ -39,7 +41,7 @@ final class ArgumentSummary
     {
         $summary = [];
         foreach ($arguments as $key => $value) {
-            $summary[$key] = $this->summarizeValue($key, $value, null);
+            $summary[$key] = $this->summarizeValue($key, $value, null, false);
         }
 
         try {
@@ -78,20 +80,24 @@ final class ArgumentSummary
      * Sensitivity is Craft's decision by key; a sensitive value is replaced whole, whatever its
      * type, so neither a length nor a list size survives.
      *
+     * Custom field handles are chosen by the site, so inside `fields` a key such as `operation`
+     * or `twitterHandle` says nothing about its value and no string is kept.
+     *
      * @param string|null $inheritedKind identifier kind of the scalar list this value is a direct item of
      */
-    private function summarizeValue(int|string $key, mixed $value, ?string $inheritedKind): mixed
+    private function summarizeValue(int|string $key, mixed $value, ?string $inheritedKind, bool $inFields): mixed
     {
         if (is_string($key) && Craft::$app->getSecurity()->isSensitive($key)) {
             return self::REDACTED;
         }
-        $kind = is_string($key) ? $this->identifierKind($key) : $inheritedKind;
+        $kind = $inFields ? null : (is_string($key) ? $this->identifierKind($key) : $inheritedKind);
 
         if (is_array($value)) {
             $childKind = $kind !== null && $this->isScalarList($value) ? $kind : null;
+            $childInFields = $inFields || $key === 'fields';
             $summary = [];
             foreach ($value as $childKey => $child) {
-                $summary[$childKey] = $this->summarizeValue($childKey, $child, $childKind);
+                $summary[$childKey] = $this->summarizeValue($childKey, $child, $childKind, $childInFields);
             }
 
             return $summary;

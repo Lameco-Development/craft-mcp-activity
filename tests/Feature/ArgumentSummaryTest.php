@@ -39,6 +39,40 @@ it('summarizes a string under an identifier key unless it is a real identifier',
     ]);
 });
 
+it('summarizes dotted addresses and trailing newlines under identifier keys', function() {
+    expect((new ArgumentSummary())->summarize([
+        'operation' => '192.0.2.10',
+        'status' => '10.0.0.1',
+        'sectionHandle' => "news\n",
+        'entryId' => "42\n",
+    ]))->toBe([
+        'operation' => ['length' => 10],
+        'status' => ['length' => 8],
+        'sectionHandle' => ['length' => 5],
+        'entryId' => ['length' => 3],
+    ]);
+});
+
+it('keeps nothing verbatim as an identifier inside custom field values', function() {
+    expect((new ArgumentSummary())->summarize([
+        'fields' => [
+            'operation' => 'Draft',
+            'siteId' => 3,
+            'twitterHandle' => 'johndoe',
+            'matrix' => [['type' => 'text', 'entryIds' => ['7'], 'password' => 'x', 'ratio' => 1e400]],
+        ],
+        'entry' => ['fields' => ['relatedIds' => ['12']]],
+    ]))->toBe([
+        'fields' => [
+            'operation' => ['length' => 5],
+            'siteId' => 3,
+            'twitterHandle' => ['length' => 7],
+            'matrix' => [['type' => ['length' => 4], 'entryIds' => [['length' => 1]], 'password' => '••••••••', 'ratio' => ['nonFinite' => true]]],
+        ],
+        'entry' => ['fields' => ['relatedIds' => [['length' => 2]]]],
+    ]);
+});
+
 it('passes identifier status only to the direct items of a scalar list', function() {
     expect((new ArgumentSummary())->summarize([
         'entryIds' => [1, '2'],
@@ -149,7 +183,7 @@ it('hashes non-finite numbers distinctly and never hashes an empty encoding', fu
     $empty = hash_hmac('sha256', '', Craft::$app->getConfig()->getGeneral()->securityKey);
 
     $inf = $s->hash(['a' => INF]);
-    $negInf = $s->hash(['b' => -INF]);
+    $negInf = $s->hash(['a' => -INF]);
 
     expect($inf)->toMatch('/^[0-9a-f]{64}$/')
         ->and($inf)->not->toBe($negInf)
