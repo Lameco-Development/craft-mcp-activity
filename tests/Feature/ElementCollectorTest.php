@@ -17,6 +17,20 @@ use craft\models\Site;
 use craft\services\Drafts;
 use craft\services\Elements;
 use lameco\mcpactivity\log\ElementCollector;
+use markhuot\craftpest\test\RefreshesDatabase;
+use yii\base\Event;
+
+afterEach(function() {
+    // Rolling back the test's transaction removes the second site from the database, but Craft keeps
+    // its sites and both multi-site flags in memory. craft-pest rolls back after this hook, and fires
+    // this event right after rolling back.
+    $refresh = function() use (&$refresh) {
+        Event::off(RefreshesDatabase::class, 'EVENT_ROLLBACK_TRANSACTION', $refresh);
+        Craft::$app->getSites()->refreshSites();
+        Craft::$app->getIsMultiSite(true, true);
+    };
+    Event::on(RefreshesDatabase::class, 'EVENT_ROLLBACK_TRANSACTION', $refresh);
+});
 
 /**
  * A channel in two sites whose entries carry a Matrix field of nested entries.

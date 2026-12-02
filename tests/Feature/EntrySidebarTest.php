@@ -62,9 +62,7 @@ function entrySidebarUser(Section $section, bool $mcpActivity): User
     // Craft keeps its list of known permissions after a test's rollback and silently drops
     // permissions it does not know, such as those of a section created since.
     Craft::$app->getUserPermissions()->reset();
-    // Earlier tests can leave a second site in Craft's memory, which makes Craft require site access too.
-    $siteUid = Craft::$app->getSites()->getPrimarySite()->uid;
-    $permissions = ['accessCp', "editSite:$siteUid", "viewEntries:$section->uid", "viewPeerEntries:$section->uid", "saveEntries:$section->uid", "savePeerEntries:$section->uid"];
+    $permissions = ['accessCp', "viewEntries:$section->uid", "viewPeerEntries:$section->uid", "saveEntries:$section->uid", "savePeerEntries:$section->uid"];
     if ($mcpActivity) {
         $permissions[] = 'accessPlugin-mcp-activity';
     }
