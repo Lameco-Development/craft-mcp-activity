@@ -382,12 +382,12 @@ it('marks each event with a decorative icon for its action', function() {
     ));
     expect(array_filter($icons))->toHaveCount(3);
 
-    // The heading carries the robot glyph of Craft's own Settings → MCP item.
+    // The heading carries the clock (history) glyph.
     $headingSvgs = entrySidebarNodes($panel, './/h2//svg');
-    $robot = $pathData((string)Cp::iconSvg('@app/icons/light/robot.svg'));
-    expect($robot)->not->toBe('')
+    $clock = $pathData((string)Cp::iconSvg('clock-rotate-left'));
+    expect($clock)->not->toBe('')
         ->and($headingSvgs)->toHaveCount(1)
-        ->and($pathData((string)$headingSvgs[0]->ownerDocument->saveHTML($headingSvgs[0])))->toBe($robot);
+        ->and($pathData((string)$headingSvgs[0]->ownerDocument->saveHTML($headingSvgs[0])))->toBe($clock);
 });
 
 it('shows the panel in Dutch to a Dutch control panel user', function() {
