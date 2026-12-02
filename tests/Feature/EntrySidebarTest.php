@@ -193,7 +193,7 @@ it('shows the latest 25 MCP events grouped by day to permitted users', function(
     $days = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/h3'));
     expect($days)->toBe([entrySidebarDay('2026-11-28'), entrySidebarDay('2026-11-27')]);
 
-    $events = entrySidebarNodes($panel, './/dl/div');
+    $events = entrySidebarNodes($panel, './/ul/li');
     expect($events)->toHaveCount(25);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
@@ -246,7 +246,7 @@ it('labels a restored draft as restoring a draft', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/dl/div');
+    $events = entrySidebarNodes($panel, './/ul/li');
     expect($events)->toHaveCount(1)
         ->and(preg_replace('/\s+/', ' ', trim($events[0]->textContent)))->toContain('restored a draft');
 });
@@ -270,7 +270,7 @@ it('stops at 25 events when a call names the entry more than once', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/dl/div');
+    $events = entrySidebarNodes($panel, './/ul/li');
     expect($events)->toHaveCount(25)
         ->and(preg_replace('/\s+/', ' ', trim($events[24]->textContent)))->toContain('edited a draft');
 });
@@ -318,7 +318,7 @@ it('counts a request with several calls as one event before the limit of 25', fu
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/dl/div'));
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/ul/li'));
     expect($texts)->toHaveCount(25)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
         ->and($texts[24])->toContain('oldest-editor');

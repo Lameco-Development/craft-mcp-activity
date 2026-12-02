@@ -2,18 +2,20 @@
     <h2 class="h6">{{ 'MCP activity'|t('mcp-activity') }}</h2>
     {% for day in days %}
         <h3 class="h6 light">{{ day.label }}</h3>
-        <dl class="meta read-only">
+        {# One block per event, not Craft's .meta rows: those put a label and a value side by side, which leaves the chips no room in the sidebar. #}
+        <ul>
             {% for event in day.events %}
-                <div class="data">
-                    <dt class="heading">{{ event.time }}</dt>
-                    <dd class="value">
-                        {{ event.userHtml|raw }} {{ event.action }}
-                        {% if event.linkHtml %}{{ event.linkHtml|raw }}{% endif %}
-                        {% if event.app %}<div class="smalltext">{{ event.app }}</div>{% endif %}
-                    </dd>
-                </div>
+                <li class="mb-m">
+                    <div class="flex flex-gap-xs">
+                        <span class="light">{{ event.time }}</span>
+                        {{ event.userHtml|raw }}
+                        <span>{{ event.action }}</span>
+                    </div>
+                    {% if event.linkHtml %}<div class="mt-xs">{{ event.linkHtml|raw }}</div>{% endif %}
+                    {% if event.app %}<div class="smalltext light mt-xs">{{ event.app }}</div>{% endif %}
+                </li>
             {% endfor %}
-        </dl>
+        </ul>
     {% endfor %}
     <p><a href="{{ listUrl }}">{{ 'View all MCP activity for this entry'|t('mcp-activity') }}</a></p>
 </div>
