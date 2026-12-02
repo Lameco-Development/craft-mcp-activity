@@ -293,11 +293,11 @@ it('names a draft and a user the viewer may not view only by type and ID', funct
     expect($panel)->not->toBeNull();
     $html = $panel->ownerDocument->saveHTML($panel);
     expect($html)->toContain('stored-label')
-        ->toContain("Entry #$draft->id")
-        ->not->toContain('data-id="' . $author->id . '"')
-        ->not->toContain('data-id="' . $draft->id . '"')
-        ->not->toContain('Secret draft name')
-        ->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
+        ->and($html)->toContain("Entry #$draft->id");
+    expect($html)->not->toContain('data-id="' . $author->id . '"')
+        ->and($html)->not->toContain('data-id="' . $draft->id . '"')
+        ->and($html)->not->toContain('Secret draft name')
+        ->and($html)->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
 });
 
 it('counts a request with several calls as one event before the limit of 25', function() {

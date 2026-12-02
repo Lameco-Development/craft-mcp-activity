@@ -369,13 +369,13 @@ it('names elements and users the viewer may not view only by type and ID', funct
     $elements = substr($html, (int)strpos($html, 'class="data fullwidth"', (int)strpos($html, 'class="data fullwidth"') + 1));
 
     expect($html)->toContain('stored-label')
-        ->not->toContain('data-id="' . $author->id . '"')
-        ->not->toContain('Opening hours')
-        ->not->toContain(htmlspecialchars((string)$entry->getCpEditUrl()))
-        ->not->toContain(htmlspecialchars((string)$revision->getCpEditUrl()))
         ->and($elements)->toContain("Entry #$entry->id")
-        ->toContain("Entry #$revision->id")
-        ->not->toContain('data-id="' . $entry->id . '"');
+        ->and($elements)->toContain("Entry #$revision->id");
+    expect($html)->not->toContain('data-id="' . $author->id . '"')
+        ->and($html)->not->toContain('Opening hours')
+        ->and($html)->not->toContain(htmlspecialchars((string)$entry->getCpEditUrl()))
+        ->and($html)->not->toContain(htmlspecialchars((string)$revision->getCpEditUrl()))
+        ->and($elements)->not->toContain('data-id="' . $entry->id . '"');
 });
 
 it('says when a call shares its elements and duration with the other calls of its request', function() {
@@ -416,10 +416,12 @@ it('lists nested elements under their owner', function() {
         $heading = $xpath->query('./tr/th[@scope="rowgroup"]', $tbody)->item(0);
         $ids = [];
         foreach ($xpath->query('./tr/td[2]//*[@data-id]', $tbody) as $chip) {
+            assert($chip instanceof DOMElement);
             $ids[] = (int)$chip->getAttribute('data-id');
         }
+        $ownerChip = $heading === null ? null : $xpath->query('.//*[@data-id]', $heading)->item(0);
         $groups[] = [
-            'owner' => $heading === null ? null : (int)($xpath->query('.//*[@data-id]', $heading)->item(0)?->getAttribute('data-id') ?? 0),
+            'owner' => $heading === null ? null : ($ownerChip instanceof DOMElement ? (int)$ownerChip->getAttribute('data-id') : 0),
             'ownerText' => $heading === null ? null : preg_replace('/\s+/', ' ', trim($heading->textContent)),
             'elements' => $ids,
         ];
