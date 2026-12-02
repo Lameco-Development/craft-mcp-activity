@@ -64,14 +64,7 @@ class CallFormatter
     {
         $isElementType = is_subclass_of($type, ElementInterface::class);
         // Trashed elements can still be restored; Craft's chip shows them without a link.
-        $element = null;
-        if ($isElementType) {
-            $key = "$type:$id:$siteId";
-            if (!array_key_exists($key, $this->elements)) {
-                $this->elements[$key] = Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]);
-            }
-            $element = $this->elements[$key];
-        }
+        $element = $this->element($type, $id, $siteId);
 
         if ($element !== null) {
             if (!$this->canView($element)) {
@@ -88,6 +81,18 @@ class CallFormatter
     }
 
     /**
+     * A plain link with the given label to the element, or only the label when the element is gone or
+     * trashed, or the viewer may not view it.
+     */
+    public function linkHtml(string $type, int $id, ?int $siteId, string $label): string
+    {
+        $element = $this->element($type, $id, $siteId);
+        $url = $element !== null && !$element->trashed && $this->canView($element) ? $element->getCpEditUrl() : null;
+
+        return $url !== null ? Html::a(Html::encode($label), $url) : Html::encode($label);
+    }
+
+    /**
      * An owner's chip; the item stores only the owner's ID, and a nested entry's owner can be of any element type.
      */
     public function ownerHtml(int $id, ?int $siteId): string
@@ -101,6 +106,19 @@ class CallFormatter
         }
 
         return $this->elementHtml($type, $id, $siteId);
+    }
+
+    private function element(string $type, int $id, ?int $siteId): ?ElementInterface
+    {
+        if (!is_subclass_of($type, ElementInterface::class)) {
+            return null;
+        }
+        $key = "$type:$id:$siteId";
+        if (!array_key_exists($key, $this->elements)) {
+            $this->elements[$key] = Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]);
+        }
+
+        return $this->elements[$key];
     }
 
     private function canView(ElementInterface $element): bool

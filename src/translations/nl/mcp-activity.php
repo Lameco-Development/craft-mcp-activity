@@ -50,9 +50,11 @@ return [
     // Sidebar events read as a sentence after the user's name: "10:00 Kevin heeft een concept bewerkt".
     'deleted' => 'heeft dit item verwijderd',
     'deleted a draft' => 'heeft een concept verwijderd',
+    'draft' => 'concept',
     'edited a draft' => 'heeft een concept bewerkt',
     'restored' => 'heeft dit item hersteld',
     'restored a draft' => 'heeft een concept hersteld',
+    'revision' => 'revisie',
     'saved' => 'heeft dit item opgeslagen',
     '{ms} ms' => '{ms} ms',
     '{type} #{id}' => '{type} #{id}',

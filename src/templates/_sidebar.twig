@@ -7,7 +7,7 @@
             <h3 class="h6 light">{{ day.label }}</h3>
             <ul>
                 {% for event in day.events %}
-                    <li class="mb-m">
+                    <li class="mb-s">
                         <div class="flex flex-gap-xs">
                             <span class="light">{{ event.time }}</span>
                             {{ event.userHtml|raw }}
@@ -17,9 +17,9 @@
                                 <span>{{ event.action }}</span>
                             </span>
                         </div>
-                        {% if event.linkHtml %}<div class="mt-xs">{{ event.linkHtml|raw }}</div>{% endif %}
+                        {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
                         {# The name is self-reported: it can be "0" (false in Twig) or one long unbroken string. #}
-                        {% if event.app is not same as('') %}<div class="smalltext light mt-xs break-word">{{ event.app }}</div>{% endif %}
+                        {% if event.app is not same as('') %}<div class="smalltext light break-word">{{ event.app }}</div>{% endif %}
                     </li>
                 {% endfor %}
             </ul>

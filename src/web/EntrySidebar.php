@@ -14,7 +14,7 @@ use lameco\mcpactivity\log\CallRepository;
  */
 class EntrySidebar
 {
-    public const LIMIT = 25;
+    public const LIMIT = 5;
 
     public function __construct(
         private readonly CallRepository $repository,
@@ -101,7 +101,8 @@ class EntrySidebar
     }
 
     /**
-     * A chip for the draft or revision the event produced; drafts are resolved by their own element ID (R28).
+     * A small link to the draft or revision the event produced; an event on the entry itself needs none.
+     * Drafts are resolved by their own element ID (R28).
      *
      * @param array<string, mixed> $item
      */
@@ -111,10 +112,10 @@ class EntrySidebar
         $siteId = isset($item['siteId']) ? (int)$item['siteId'] : null;
 
         if (($item['draftId'] ?? null) !== null) {
-            return $this->formatter->elementHtml($type, (int)$item['elementId'], $siteId);
+            return $this->formatter->linkHtml($type, (int)$item['elementId'], $siteId, Craft::t('mcp-activity', 'draft'));
         }
         if (($item['revisionId'] ?? null) !== null) {
-            return $this->formatter->elementHtml($type, (int)$item['revisionId'], $siteId);
+            return $this->formatter->linkHtml($type, (int)$item['revisionId'], $siteId, Craft::t('mcp-activity', 'revision'));
         }
 
         return null;

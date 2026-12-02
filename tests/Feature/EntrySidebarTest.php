@@ -182,7 +182,7 @@ function entrySidebarDay(string $date): string
     return Craft::$app->getFormatter()->asDate(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'long');
 }
 
-it('shows the latest 25 MCP events grouped by day to permitted users', function() {
+it('shows the latest 5 MCP events grouped by day to permitted users', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     $user = entrySidebarUser($section, true);
@@ -190,11 +190,10 @@ it('shows the latest 25 MCP events grouped by day to permitted users', function(
     $revision = $entry->getCurrentRevision();
     $nested = entrySidebarEntry($section, 'Other');
 
-    // The oldest event falls outside the latest 25, and so does its day.
+    // Of the 7 events, the oldest two fall outside the latest 5, and so does the oldest's day.
     entrySidebarCall('2026-11-20 09:00', ['elements' => [entrySidebarItem($entry)]]);
-    for ($i = 0; $i < 21; $i++) {
-        entrySidebarCall(sprintf('2026-11-27 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
-    }
+    entrySidebarCall('2026-11-27 10:00', ['userLabel' => 'older-editor', 'elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-27 11:00', ['elements' => [entrySidebarItem($entry)]]);
     entrySidebarCall('2026-11-28 08:00', ['elements' => [entrySidebarItem($entry, ['action' => 'deleted'])]]);
     entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry, ['action' => 'restored'])]]);
     entrySidebarCall('2026-11-28 10:00', [
@@ -219,20 +218,52 @@ it('shows the latest 25 MCP events grouped by day to permitted users', function(
     expect($days)->toBe([entrySidebarDay('2026-11-28'), entrySidebarDay('2026-11-27')]);
 
     $events = entrySidebarNodes($panel, './/ul/li');
-    expect($events)->toHaveCount(25);
+    expect($events)->toHaveCount(5);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
     expect($texts[0])->toContain('saved')->toContain('Claude')
         ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide')
         ->and($texts[2])->toContain('restored')
         ->and($texts[3])->toContain('deleted')
-        ->and($texts[4])->toContain('editor');
+        ->and($texts[4])->toContain('editor')
+        ->and($texts[4])->not->toContain('older-editor');
     expect(implode(' ', $texts))->not->toContain('reported by the app');
 
     $html = $panel->ownerDocument->saveHTML($panel);
-    expect($html)->toContain('data-id="' . $user->id . '"')
-        ->toContain(htmlspecialchars((string)$draft->getCpEditUrl()))
-        ->toContain(htmlspecialchars((string)$revision->getCpEditUrl()));
+    expect($html)->toContain('data-id="' . $user->id . '"');
+});
+
+it('links a draft edit to the draft and a save to its revision, without a chip for the entry itself', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id, 'Draft title');
+    $revision = $entry->getCurrentRevision();
+    entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    entrySidebarCall('2026-11-28 11:00', ['elements' => [entrySidebarItem($entry, ['revisionId' => $revision->id])]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $links = array_map(
+        fn(DOMElement $event) => array_map(
+            fn(DOMElement $a) => [trim($a->textContent), $a->getAttribute('href')],
+            entrySidebarNodes($event, './/a'),
+        ),
+        entrySidebarNodes($panel, './/ul/li'),
+    );
+    // Newest first: the revision save, the draft edit, the plain save of the entry itself.
+    expect($links)->toBe([
+        [['revision', (string)$revision->getCpEditUrl()]],
+        [['draft', (string)$draft->getCpEditUrl()]],
+        [],
+    ]);
+    $html = $panel->ownerDocument->saveHTML($panel);
+    expect($html)->not->toContain('data-id="' . $entry->id . '"')
+        ->and($html)->not->toContain('data-id="' . $draft->id . '"')
+        ->and($html)->not->toContain('Draft title');
 });
 
 it('links to the site-wide list filtered to this entry', function() {
@@ -277,18 +308,18 @@ it('labels a restored draft as restoring a draft', function() {
         ->and(preg_replace('/\s+/', ' ', trim($events[0]->textContent)))->toContain('restored a draft');
 });
 
-it('stops at 25 events when a call names the entry more than once', function() {
+it('stops at 5 events when a call names the entry more than once', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     $user = entrySidebarUser($section, true);
     $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
 
-    // The oldest call holds events 25 and 26: a draft edit and the canonical save it was applied in.
+    // The oldest call holds events 5 and 6: a draft edit and the canonical save it was applied in.
     entrySidebarCall('2026-11-27 09:00', ['elements' => [
         entrySidebarItem($draft, ['draftId' => $draft->draftId]),
         entrySidebarItem($entry),
     ]]);
-    for ($i = 0; $i < 24; $i++) {
+    for ($i = 0; $i < 4; $i++) {
         entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
     }
 
@@ -297,11 +328,11 @@ it('stops at 25 events when a call names the entry more than once', function() {
 
     expect($panel)->not->toBeNull();
     $events = entrySidebarNodes($panel, './/ul/li');
-    expect($events)->toHaveCount(25)
-        ->and(preg_replace('/\s+/', ' ', trim($events[24]->textContent)))->toContain('edited a draft');
+    expect($events)->toHaveCount(5)
+        ->and(preg_replace('/\s+/', ' ', trim($events[4]->textContent)))->toContain('edited a draft');
 });
 
-it('names a draft and a user the viewer may not view only by type and ID', function() {
+it('names a draft and a user the viewer may not view without a link or their names', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     $author = UserFactory::factory()->set('active', true)->create();
@@ -318,20 +349,23 @@ it('names a draft and a user the viewer may not view only by type and ID', funct
 
     expect($panel)->not->toBeNull();
     $html = $panel->ownerDocument->saveHTML($panel);
+    $event = entrySidebarNodes($panel, './/ul/li')[0];
     expect($html)->toContain('stored-label')
-        ->and($html)->toContain("Entry #$draft->id");
+        ->and(preg_replace('/\s+/', ' ', trim($event->textContent)))->toContain('edited a draft draft')
+        ->and(entrySidebarNodes($event, './/a'))->toBe([]);
     expect($html)->not->toContain('data-id="' . $author->id . '"')
         ->and($html)->not->toContain('data-id="' . $draft->id . '"')
         ->and($html)->not->toContain('Secret draft name')
         ->and($html)->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
 });
 
-it('counts a request with several calls as one event before the limit of 25', function() {
+it('counts a request with several calls as one event before the limit of 5', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
-    // The oldest event is the 25th once the batch below counts once.
+    // The oldest event is the 5th once the batch below counts once; the one before it falls outside.
+    entrySidebarCall('2026-11-26 09:00', ['userLabel' => 'outside-editor', 'elements' => [entrySidebarItem($entry)]]);
     entrySidebarCall('2026-11-27 09:00', ['userLabel' => 'oldest-editor', 'elements' => [entrySidebarItem($entry)]]);
-    for ($i = 0; $i < 23; $i++) {
+    for ($i = 0; $i < 3; $i++) {
         entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
     }
     // Every call of a batch stores the elements of the whole request.
@@ -345,9 +379,9 @@ it('counts a request with several calls as one event before the limit of 25', fu
 
     expect($panel)->not->toBeNull();
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/ul/li'));
-    expect($texts)->toHaveCount(25)
+    expect($texts)->toHaveCount(5)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
-        ->and($texts[24])->toContain('oldest-editor');
+        ->and($texts[4])->toContain('oldest-editor');
 });
 
 it('marks each event with a decorative icon for its action', function() {
@@ -400,6 +434,7 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     $user = entrySidebarUser($section, true);
     $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
     entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    entrySidebarCall('2026-11-28 11:00', ['elements' => [entrySidebarItem($entry, ['revisionId' => $entry->getCurrentRevision()->id])]]);
 
     entrySidebarCase()->actingAs($user);
     $language = Craft::$app->language;
@@ -415,6 +450,8 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     expect($text)->toContain('MCP-activiteit')
         ->toContain('heeft een concept bewerkt')
         ->toContain('Alle MCP-activiteit van dit item bekijken');
+    $links = array_map(fn(DOMElement $a) => trim($a->textContent), entrySidebarNodes($panel, './/ul/li//a'));
+    expect($links)->toBe(['revisie', 'concept']);
 });
 
 it('shows the app name, also an app called "0", in a block that wraps long names', function() {
