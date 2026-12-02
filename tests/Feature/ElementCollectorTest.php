@@ -13,6 +13,7 @@ use craft\models\FieldLayoutTab;
 use craft\models\Section;
 use craft\models\Section_SiteSettings;
 use craft\models\Site;
+use craft\services\Drafts;
 use lameco\mcpactivity\log\ElementCollector;
 
 /**
@@ -243,6 +244,51 @@ it('records no deletion for the nested entries of an applied draft', function() 
         ->and(array_column($items, 'action'))->not->toContain('deleted');
 });
 
+it('records no deletion for entries nested below the blocks of an applied draft', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entries = Craft::$app->getEntries();
+    $innerType = new EntryType(['name' => 'EC inner', 'handle' => 'ecInner']);
+    expect($entries->saveEntryType($innerType))->toBeTrue();
+    $inner = new Matrix(['name' => 'EC inner blocks', 'handle' => 'ecInnerBlocks']);
+    $inner->setEntryTypes([$innerType]);
+    expect(Craft::$app->getFields()->saveField($inner))->toBeTrue();
+    $blockType = $entries->getEntryTypeByHandle('ecBlock');
+    $layout = new FieldLayout(['type' => Entry::class]);
+    $layout->setTabs([new FieldLayoutTab([
+        'name' => 'Content',
+        'layout' => $layout,
+        'elements' => [new CustomField($inner)],
+    ])]);
+    $blockType->setFieldLayout($layout);
+    expect($entries->saveEntryType($blockType))->toBeTrue();
+
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->setFieldValue('ecBlocks', [
+        'entries' => ['new1' => [
+            'type' => 'ecBlock',
+            'title' => 'Block',
+            'enabled' => true,
+            'fields' => ['ecInnerBlocks' => [
+                'entries' => ['new1' => ['type' => 'ecInner', 'title' => 'Inner', 'enabled' => true]],
+                'sortOrder' => ['new1'],
+            ]],
+        ]],
+        'sortOrder' => ['new1'],
+    ]);
+    expect(Craft::$app->getElements()->saveElement($draft))->toBeTrue();
+    $draftBlockId = Entry::find()->ownerId($draft->id)->field('ecBlocks')->status(null)->ids()[0];
+    expect(Entry::find()->ownerId($draftBlockId)->field('ecInnerBlocks')->status(null)->ids())->toHaveCount(1);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $items = $collector->stop();
+
+    expect(array_column($items, 'action'))->not->toContain('deleted');
+});
+
 it('records deleted and restored entries', function() {
     ['section' => $section] = elementCollectorContent();
     $entry = elementCollectorEntry($section);
@@ -333,6 +379,35 @@ it('marks only the note of the apply that generated it', function() {
     Craft::$app->getDrafts()->applyDraft($draft);
     elementCollectorAgeRevisions($entry);
     // A later save of the same entry whose own note reads like the first apply's generated text.
+    $entry = elementCollectorRefetch($entry);
+    $entry->title = 'Fixed';
+    $entry->setRevisionNotes('Applied “Draft 1”');
+    Craft::$app->getElements()->saveElement($entry);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});
+
+it('does not mark a later note after an apply that failed', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+    $fail = function() {
+        throw new RuntimeException('Apply refused');
+    };
+
+    $collector->start('Claude');
+    // Registered after the collector's own handler, so the apply fails once its note is expected.
+    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+    try {
+        expect(fn() => Craft::$app->getDrafts()->applyDraft($draft))->toThrow(RuntimeException::class, 'Apply refused');
+    } finally {
+        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+    }
     $entry = elementCollectorRefetch($entry);
     $entry->title = 'Fixed';
     $entry->setRevisionNotes('Applied “Draft 1”');
