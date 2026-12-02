@@ -80,6 +80,6 @@ Every test runs inside a transaction that is rolled back, so the test database s
 
 ## Releases
 
-Versions follow [Conventional Commits](https://www.conventionalcommits.org/): on every push to `main`, [release-please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and its `CHANGELOG.md` entry (`fix:` raises the patch version, `feat:` the minor version while below 1.0). Merging that pull request tags the release (without a `v`, for example `0.1.0`) and publishes a GitHub release; Packagist picks up the tag.
+Versions follow [Conventional Commits](https://www.conventionalcommits.org/): on every push to `main`, [release-please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and its `CHANGELOG.md` entry (`fix:` raises the patch version, `feat:` the minor version while below 1.0, and a breaking change goes to 1.0.0). Merging that pull request tags the release (without a `v`, for example `0.1.0`) and publishes a GitHub release; Packagist picks up the tag.
 
-When a release adds a migration, raise `schemaVersion` in `src/Plugin.php` in the same change: release-please does not touch it, and Craft only runs a plugin's new migrations when its schema version changes.
+When a release adds a migration, set or raise `public string $schemaVersion` in `src/Plugin.php` (Craft's default is `1.0.0`) in the same change: release-please does not touch it, and Craft only runs a plugin's new migrations when its schema version changes.
