@@ -77,3 +77,9 @@ composer phpstan       # PHPStan
 ```
 
 Every test runs inside a transaction that is rolled back, so the test database stays empty. Arguments after `--` go to Pest, for example `composer test -- tests/Feature/ActivityFilterTest.php` or `composer test -- --order-by=random`.
+
+## Releases
+
+Versions follow [Conventional Commits](https://www.conventionalcommits.org/): on every push to `main`, [release-please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and its `CHANGELOG.md` entry (`fix:` raises the patch version, `feat:` the minor version while below 1.0). Merging that pull request tags the release (without a `v`, for example `0.1.0`) and publishes a GitHub release; Packagist picks up the tag.
+
+When a release adds a migration, raise `schemaVersion` in `src/Plugin.php` in the same change: release-please does not touch it, and Craft only runs a plugin's new migrations when its schema version changes.
