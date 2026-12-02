@@ -37,18 +37,6 @@ class CallFormatter
     }
 
     /**
-     * App names are self-reported: anyone can register an OAuth client under any name, and clients send their own clientInfo.
-     */
-    public function reportedLabel(?string $name): string
-    {
-        if ($name === null || $name === '') {
-            return '';
-        }
-
-        return Craft::t('mcp-activity', '{name} (reported by the app)', ['name' => $name]);
-    }
-
-    /**
      * @param array<string, mixed> $call
      */
     public function userHtml(array $call): string

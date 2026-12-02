@@ -50,7 +50,7 @@ class EntrySidebar
                     'userHtml' => $this->formatter->userHtml($call),
                     'action' => $this->action($item),
                     'linkHtml' => $this->linkHtml($item),
-                    'app' => $this->formatter->reportedLabel($this->formatter->appName($call)),
+                    'app' => (string)$this->formatter->appName($call),
                 ];
             }
         }

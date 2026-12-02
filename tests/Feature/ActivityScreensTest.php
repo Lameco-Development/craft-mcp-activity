@@ -219,13 +219,16 @@ it('shows a call with its argument summary and element links', function() {
 
     $response->assertOk()
         ->assertSee('entries.update')
-        ->assertSee('Claude (reported by the app)')
-        ->assertSee('claude-ai 1.0 (reported by the app)')
+        ->assertSee('Claude')
+        ->assertSee('claude-ai 1.0')
         ->assertSee('&quot;apiKey&quot;: &quot;••••••••&quot;')
         ->assertSee('&quot;length&quot;: 23')
         ->assertSee(htmlspecialchars($entry->getCpEditUrl()))
         ->assertSee(htmlspecialchars($revision->getCpEditUrl()))
         ->assertSee('999999');
+    // The app names are self-reported; the screen says so once, under the app fields.
+    expect(substr_count($response->content, 'App name as reported by the app; not verified.'))->toBe(1);
+    expect($response->content)->not->toContain('(reported by the app)');
 });
 
 it('answers 404 for a call that does not exist', function() {
@@ -320,7 +323,7 @@ it('filters on the app name a row shows when the app gave no client label', func
 
     expect($html)->toContain('value="cursor-ide"')
         ->and(array_column($rows, 'id'))->toBe([$fallback])
-        ->and($rows[0]['app'] ?? null)->toBe('cursor-ide (reported by the app)');
+        ->and($rows[0]['app'] ?? null)->toBe('cursor-ide');
 });
 
 it('shows and filters an app that calls itself "0" by that name', function() {
@@ -332,7 +335,7 @@ it('shows and filters an app that calls itself "0" by that name', function() {
     $rows = activityScreensTableData(['client' => '0'])->json()->json('data');
 
     expect(array_column($rows, 'id'))->toBe([$zero])
-        ->and($rows[0]['app'] ?? null)->toBe('0 (reported by the app)');
+        ->and($rows[0]['app'] ?? null)->toBe('0');
 });
 
 it('matches a stored app label with surrounding spaces by its exact option value', function() {
@@ -444,4 +447,15 @@ it('searches the app name a row shows, also when the app gave no client label', 
     $case->actingAs(Mcp::admin());
 
     expect(activityScreensIds(activityScreensTableData(['search' => 'windsurf'])))->toEqualCanonicalizing([$unnamed, $emptyName]);
+});
+
+it('labels the app filter without a note that the name is self-reported', function() {
+    $case = activityScreensCase();
+    activityScreensCall();
+    $case->actingAs(Mcp::admin());
+
+    $html = $case->get('/admin/mcp-activity')->assertOk()->content;
+
+    expect($html)->toContain('value="Claude"');
+    expect($html)->not->toContain('reported by the app');
 });

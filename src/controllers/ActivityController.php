@@ -115,8 +115,8 @@ class ActivityController extends Controller
                 'call' => $call,
                 'date' => $this->formatDate($call['dateCreated']),
                 'userHtml' => $this->formatter()->userHtml($call),
-                'appLabel' => $this->formatter()->reportedLabel($call['clientLabel']),
-                'clientInfoLabel' => $this->formatter()->reportedLabel(trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion'])),
+                'appLabel' => (string)$call['clientLabel'],
+                'clientInfoLabel' => trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion']),
                 'outcomeLabel' => $this->outcomeLabel($call['outcome']),
                 'argumentsJson' => $arguments !== null
                     ? Json::encode($arguments, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
@@ -239,7 +239,7 @@ class ActivityController extends Controller
             'title' => $this->formatDate($row['dateCreated']),
             'url' => UrlHelper::cpUrl('mcp-activity/' . $row['id']),
             'user' => Html::encode((string)$row['userLabel']),
-            'app' => Html::encode($this->formatter()->reportedLabel($this->formatter()->appName($row))),
+            'app' => Html::encode((string)$this->formatter()->appName($row)),
             'method' => Html::encode($row['method']),
             'capability' => Html::encode((string)$row['capability']),
             'outcome' => Html::encode($this->outcomeLabel($row['outcome'])),

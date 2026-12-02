@@ -197,11 +197,12 @@ it('shows the latest 25 MCP events grouped by day to permitted users', function(
     expect($events)->toHaveCount(25);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
-    expect($texts[0])->toContain('saved')->toContain('Claude (reported by the app)')
-        ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide (reported by the app)')
+    expect($texts[0])->toContain('saved')->toContain('Claude')
+        ->and($texts[1])->toContain('edited a draft')->toContain('cursor-ide')
         ->and($texts[2])->toContain('restored')
         ->and($texts[3])->toContain('deleted')
         ->and($texts[4])->toContain('editor');
+    expect(implode(' ', $texts))->not->toContain('reported by the app');
 
     $html = $panel->ownerDocument->saveHTML($panel);
     expect($html)->toContain('data-id="' . $user->id . '"')
