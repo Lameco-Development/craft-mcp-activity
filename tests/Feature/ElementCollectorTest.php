@@ -1,0 +1,258 @@
+<?php
+
+use craft\db\Table;
+use craft\elements\Entry;
+use craft\enums\PropagationMethod;
+use craft\fieldlayoutelements\CustomField;
+use craft\fields\Matrix;
+use craft\helpers\Db;
+use craft\models\EntryType;
+use craft\models\FieldLayout;
+use craft\models\FieldLayoutTab;
+use craft\models\Section;
+use craft\models\Section_SiteSettings;
+use craft\models\Site;
+use lameco\mcpactivity\log\ElementCollector;
+
+/**
+ * A channel in two sites whose entries carry a Matrix field of nested entries.
+ *
+ * @return array{section: Section, secondSite: Site}
+ */
+function elementCollectorContent(): array
+{
+    $sites = Craft::$app->getSites();
+    $secondSite = new Site([
+        'groupId' => $sites->getPrimarySite()->groupId,
+        'name' => 'Second',
+        'handle' => 'ecSecond',
+        'language' => 'nl',
+        'hasUrls' => true,
+        'baseUrl' => '@web/nl',
+    ]);
+    expect($sites->saveSite($secondSite))->toBeTrue();
+
+    $entries = Craft::$app->getEntries();
+    $blockType = new EntryType(['name' => 'EC block', 'handle' => 'ecBlock']);
+    expect($entries->saveEntryType($blockType))->toBeTrue();
+
+    $matrix = new Matrix(['name' => 'EC blocks', 'handle' => 'ecBlocks']);
+    $matrix->setEntryTypes([$blockType]);
+    expect(Craft::$app->getFields()->saveField($matrix))->toBeTrue();
+
+    $layout = new FieldLayout(['type' => Entry::class]);
+    $layout->setTabs([new FieldLayoutTab([
+        'name' => 'Content',
+        'layout' => $layout,
+        'elements' => [new CustomField($matrix)],
+    ])]);
+    $pageType = new EntryType(['name' => 'EC page', 'handle' => 'ecPage']);
+    $pageType->setFieldLayout($layout);
+    expect($entries->saveEntryType($pageType))->toBeTrue();
+
+    $section = new Section([
+        'name' => 'EC pages',
+        'handle' => 'ecPages',
+        'type' => Section::TYPE_CHANNEL,
+        'propagationMethod' => PropagationMethod::All,
+        'enableVersioning' => true,
+    ]);
+    $section->setSiteSettings(array_map(fn(Site $site) => new Section_SiteSettings([
+        'siteId' => $site->id,
+        'enabledByDefault' => true,
+        'hasUrls' => false,
+    ]), [$sites->getPrimarySite(), $secondSite]));
+    $section->setEntryTypes([$pageType]);
+    expect($entries->saveSection($section))->toBeTrue();
+
+    return ['section' => $section, 'secondSite' => $secondSite];
+}
+
+function elementCollectorEntry(Section $section, string $title = 'Page'): Entry
+{
+    $entry = new Entry([
+        'sectionId' => $section->id,
+        'typeId' => $section->getEntryTypes()[0]->id,
+        'title' => $title,
+    ]);
+    expect(Craft::$app->getElements()->saveElement($entry))->toBeTrue();
+
+    return $entry;
+}
+
+/**
+ * Craft reuses the last revision when it was created in the same second as the entry's update
+ * (`Revisions::createRevision()`), so a test that saves twice ages the existing revisions first.
+ */
+function elementCollectorAgeRevisions(Entry $entry): void
+{
+    $revisionIds = Entry::find()->revisionOf($entry->id)->status(null)->site('*')->ids();
+    Db::update(Table::ELEMENTS, ['dateCreated' => Db::prepareDateForDb(new DateTime('-1 hour'))], ['id' => $revisionIds]);
+}
+
+function elementCollectorRefetch(Entry $entry): Entry
+{
+    return Entry::find()->id($entry->id)->status(null)->one();
+}
+
+it('records nothing outside start and stop', function() {
+    ['section' => $section] = elementCollectorContent();
+    $collector = new ElementCollector();
+
+    elementCollectorEntry($section, 'Before');
+    $collector->start('Claude');
+    $collector->stop();
+    elementCollectorEntry($section, 'After');
+
+    $collector->start('Claude');
+    expect($collector->stop())->toBe([]);
+});
+
+it('records one item for an entry saved in two sites', function() {
+    ['section' => $section] = elementCollectorContent();
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    $entry = elementCollectorEntry($section);
+    $items = $collector->stop();
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0])->toBe([
+            'elementId' => $entry->id,
+            'canonicalId' => $entry->id,
+            'draftId' => null,
+            'ownerId' => null,
+            'siteId' => $entry->siteId,
+            'type' => Entry::class,
+            'action' => 'saved',
+            'revisionId' => elementCollectorRefetch($entry)->getCurrentRevision()->id,
+        ]);
+});
+
+it('records the site the save targeted', function() {
+    ['section' => $section, 'secondSite' => $secondSite] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $secondSiteEntry = Entry::find()->id($entry->id)->siteId($secondSite->id)->one();
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    $secondSiteEntry->title = 'Pagina';
+    Craft::$app->getElements()->saveElement($secondSiteEntry);
+    $items = $collector->stop();
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0]['siteId'])->toBe($secondSite->id);
+});
+
+it('records a draft save with draftId and canonicalId', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    $items = $collector->stop();
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0])->toMatchArray([
+            'elementId' => $draft->id,
+            'canonicalId' => $entry->id,
+            'draftId' => $draft->draftId,
+            'action' => 'saved',
+            'revisionId' => null,
+        ]);
+});
+
+it('links the new revision when an outdated draft is applied', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    // A draft older than its entry's last change, so applying it first merges the entry's changes.
+    Db::update(Table::ELEMENTS, ['dateCreated' => Db::prepareDateForDb(new DateTime('-2 hours'))], ['id' => $draft->id]);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $items = $collector->stop();
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0])->toMatchArray([
+            'elementId' => $entry->id,
+            'canonicalId' => $entry->id,
+            'draftId' => null,
+            'action' => 'saved',
+            'revisionId' => elementCollectorRefetch($entry)->getCurrentRevision()->id,
+        ]);
+});
+
+it('records a nested entry with its ownerId', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    $entry->setFieldValue('ecBlocks', [
+        'entries' => ['new1' => ['type' => 'ecBlock', 'title' => 'Block', 'enabled' => true]],
+        'sortOrder' => ['new1'],
+    ]);
+    Craft::$app->getElements()->saveElement($entry);
+    $items = $collector->stop();
+
+    $nested = Entry::find()->ownerId($entry->id)->field('ecBlocks')->status(null)->one();
+    expect($nested)->not->toBeNull()
+        ->and(array_column($items, 'elementId'))->toEqualCanonicalizing([$entry->id, $nested->id])
+        ->and(array_values(array_filter($items, fn(array $item) => $item['elementId'] === $nested->id))[0])
+        ->toMatchArray([
+            'canonicalId' => $nested->id,
+            'ownerId' => $entry->id,
+            'action' => 'saved',
+        ]);
+});
+
+it('records deleted and restored entries', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getElements()->deleteElement($entry);
+    Craft::$app->getElements()->restoreElement($entry);
+    $items = $collector->stop();
+
+    expect(array_map(fn(array $item) => [$item['elementId'], $item['action']], $items))
+        ->toBe([[$entry->id, 'deleted'], [$entry->id, 'restored']]);
+});
+
+it('sets the revision note when it is empty', function(?string $label, string $note) {
+    ['section' => $section] = elementCollectorContent();
+    $collector = new ElementCollector();
+
+    $collector->start($label);
+    $entry = elementCollectorEntry($section);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe($note);
+})->with([
+    'with a client label' => ['Claude', 'Via MCP (Claude)'],
+    'without a client label' => [null, 'Via MCP'],
+]);
+
+it('keeps revision notes that were already set', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    $entry->title = 'Fixed';
+    $entry->setRevisionNotes('Fixed a typo');
+    Craft::$app->getElements()->saveElement($entry);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Fixed a typo');
+});
