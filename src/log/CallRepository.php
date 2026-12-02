@@ -51,9 +51,12 @@ class CallRepository
      *
      * Every call of a batch stores the elements of the whole request, so a request counts once.
      *
+     * Newest is by ID, the order calls were logged in: a next read passes the last ID it saw as `$beforeId`, so
+     * calls logged in between cannot shift a call it already read into it, as they would with an offset.
+     *
      * @return list<array<string, mixed>>
      */
-    public function forElement(int $canonicalId, int $limit = 25, int $offset = 0): array
+    public function forElement(int $canonicalId, int $limit = 25, ?int $beforeId = null): array
     {
         $rows = $this->query()
             ->where(['id' => $this->query()
@@ -61,9 +64,9 @@ class CallRepository
                 ->where($this->elementCondition($canonicalId))
                 ->groupBy('requestUid'),
             ])
-            ->orderBy(['dateCreated' => SORT_DESC, 'id' => SORT_DESC])
+            ->andFilterWhere(['<', 'id', $beforeId])
+            ->orderBy(['id' => SORT_DESC])
             ->limit($limit)
-            ->offset($offset)
             ->all();
 
         return array_map(function(array $row) use ($canonicalId) {

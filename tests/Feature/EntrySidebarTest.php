@@ -176,6 +176,14 @@ function entrySidebarNodes(DOMElement $panel, string $xpath): array
     return $nodes;
 }
 
+/**
+ * The node's text with runs of ASCII whitespace collapsed; a non-breaking space stays, since it decides wrapping.
+ */
+function entrySidebarText(DOMNode $node): string
+{
+    return (string)preg_replace('/[ \t\r\n]+/', ' ', trim($node->textContent, " \t\r\n"));
+}
+
 function entrySidebarTime(string $date): string
 {
     return Craft::$app->getFormatter()->asTime(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'short');
@@ -424,14 +432,15 @@ it('merges consecutive identical events of a day into one row with a count, up t
 
     expect($panel)->not->toBeNull();
     $rows = array_map(fn(DOMElement $row) => array_map(
-        fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)),
+        fn(DOMElement $node) => entrySidebarText($node),
         entrySidebarNodes($row, './td[1] | ./td[2]/div[1]'),
-    ), entrySidebarNodes($panel, './/tr'));
+    ), entrySidebarNodes($panel, './/tr[td]'));
     // Newest first; a merged row shows the time of its latest event.
     expect($rows)->toBe([
         [entrySidebarTime('2026-11-28 11:00'), 'editor saved'],
-        [entrySidebarTime('2026-11-28 10:50'), 'editor saved (2×)'],
-        [entrySidebarTime('2026-11-28 10:29'), 'editor edited a draft (30×)'],
+        // A non-breaking space keeps the count on the line of the word before it.
+        [entrySidebarTime('2026-11-28 10:50'), "editor saved\u{00A0}(2×)"],
+        [entrySidebarTime('2026-11-28 10:29'), "editor edited a draft\u{00A0}(30×)"],
         [entrySidebarTime('2026-11-28 09:00'), 'editor saved'],
         [entrySidebarTime('2026-11-27 23:00'), 'editor saved'],
     ]);
@@ -521,6 +530,70 @@ it('shows the app after "via" on a small line, cut at 30 characters with the ful
     expect($titled)->toHaveCount(1)
         ->and($titled[0]->getAttribute('title'))->toBe($longName)
         ->and(entrySidebarNodes($panel, './/b'))->toBe([]);
+});
+
+it('reads at most 100 calls for a merged count and then shows it as at least 100', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    for ($i = 0; $i < 105; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe(["editor edited a draft\u{00A0}(100+×)"]);
+});
+
+it('counts every call of a run once when a call is logged while the panel reads', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    $edit = ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]];
+    for ($i = 0; $i < 30; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), $edit);
+    }
+    // An agent's next edit lands after the panel's first read and before its second.
+    Craft::$container->set(CallRepository::class, new class($edit) extends CallRepository {
+        private bool $logged = false;
+
+        public function __construct(private readonly array $edit)
+        {
+        }
+
+        public function forElement(int $canonicalId, int $limit = 25, ?int $beforeId = null): array
+        {
+            $calls = parent::forElement($canonicalId, $limit, $beforeId);
+            if (!$this->logged) {
+                $this->logged = true;
+                entrySidebarCall('2026-11-28 10:45', $this->edit);
+            }
+
+            return $calls;
+        }
+    });
+
+    entrySidebarCase()->actingAs($user);
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        Craft::$container->clear(CallRepository::class);
+    }
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe(["editor edited a draft\u{00A0}(30×)"]);
 });
 
 it('hides the panel while Craft\'s MCP server is off', function() {

@@ -24,9 +24,15 @@ class EntrySidebar
     private const APP_NAME_LENGTH = 30;
 
     /**
-     * How many calls one read takes: a run of identical events can span many calls, and its count must be complete.
+     * How many calls one read takes: a run of identical events can span many calls.
      */
     private const PAGE_SIZE = 25;
+
+    /**
+     * How many calls the panel reads at most (R43): each read scans the log's JSON, which no index serves, so a
+     * longer run shows its count as at least this many.
+     */
+    private const MAX_CALLS = 100;
 
     public function __construct(
         private readonly CallRepository $repository,
@@ -52,8 +58,12 @@ class EntrySidebar
                 'user' => $this->formatter->userLinkHtml($call),
                 'action' => Html::encode($this->action($item)),
             ]);
-            if ($row['count'] > 1) {
-                $sentence .= ' ' . Html::encode(Craft::t('mcp-activity', '({count}×)', ['count' => $row['count']]));
+            if ($row['count'] > 1 || $row['isCapped']) {
+                $count = $row['isCapped']
+                    ? Craft::t('mcp-activity', '({count}+×)', ['count' => $row['count']])
+                    : Craft::t('mcp-activity', '({count}×)', ['count' => $row['count']]);
+                // A non-breaking space, so the count never wraps onto a line of its own.
+                $sentence .= "\u{00A0}" . Html::encode($count);
             }
             $days[$day]['events'][] = [
                 'time' => $formatter->asTime($date, 'short'),
@@ -76,18 +86,21 @@ class EntrySidebar
 
     /**
      * The latest events, newest first, with consecutive identical events merged into one row: at most LIMIT rows,
-     * each shown with the time of its latest event.
+     * each shown with the time of its latest event. When the reads stop at MAX_CALLS, the last row's run may go on,
+     * and it is marked as capped.
      *
-     * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int}>
+     * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}>
      */
     private function rows(int $canonicalId): array
     {
         $rows = [];
-        $offset = 0;
+        $beforeId = null;
+        $read = 0;
         do {
-            $calls = $this->repository->forElement($canonicalId, self::PAGE_SIZE, $offset);
-            $offset += count($calls);
+            $calls = $this->repository->forElement($canonicalId, self::PAGE_SIZE, $beforeId);
+            $read += count($calls);
             foreach ($calls as $call) {
+                $beforeId = (int)$call['id'];
                 $date = DateTimeHelper::toDateTime($call['dateCreated']);
                 if ($date === false) {
                     continue;
@@ -104,10 +117,15 @@ class EntrySidebar
                     if (count($rows) === self::LIMIT) {
                         return $rows;
                     }
-                    $rows[] = ['key' => $key, 'call' => $call, 'item' => $item, 'date' => $date, 'count' => 1];
+                    $rows[] = ['key' => $key, 'call' => $call, 'item' => $item, 'date' => $date, 'count' => 1, 'isCapped' => false];
                 }
             }
-        } while (count($calls) === self::PAGE_SIZE);
+        } while (count($calls) === self::PAGE_SIZE && $read < self::MAX_CALLS);
+
+        $last = array_key_last($rows);
+        if ($last !== null && count($calls) === self::PAGE_SIZE) {
+            $rows[$last]['isCapped'] = true;
+        }
 
         return $rows;
     }

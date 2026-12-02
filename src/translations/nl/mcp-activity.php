@@ -2,6 +2,7 @@
 
 // Terms follow Craft's own Dutch control panel: Entry is "Item", Draft is "Concept", Site is "Website".
 return [
+    '({count}+×)' => '({count}+×)',
     '({count}×)' => '({count}×)',
     'Action' => 'Actie',
     'All' => 'Alle',
