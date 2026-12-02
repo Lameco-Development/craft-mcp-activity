@@ -96,3 +96,24 @@ it('prunes during garbage collection using retentionDays', function() {
 
     expect($repository->query()->select('capability')->column())->toBe(['recent']);
 });
+
+it('keeps garbage collection running when pruning fails', function() {
+    $repository = new class() extends CallRepository {
+        public bool $pruned = false;
+
+        public function prune(int $retentionDays): int
+        {
+            $this->pruned = true;
+            throw new RuntimeException('Delete failed');
+        }
+    };
+    Craft::$container->set(CallRepository::class, fn() => $repository);
+
+    try {
+        Craft::$app->getGc()->run(true);
+    } finally {
+        Craft::$container->clear(CallRepository::class);
+    }
+
+    expect($repository->pruned)->toBeTrue();
+});

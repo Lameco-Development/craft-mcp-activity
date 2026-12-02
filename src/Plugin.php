@@ -2,6 +2,7 @@
 
 namespace lameco\mcpactivity;
 
+use Craft;
 use craft\base\Model;
 use craft\base\Plugin as BasePlugin;
 use craft\services\Gc;
@@ -20,8 +21,14 @@ class Plugin extends BasePlugin
     {
         parent::init();
 
+        // GC can run during application startup and before Craft's own cleanup,
+        // so a failed prune must not abort the request or the rest of GC.
         Event::on(Gc::class, Gc::EVENT_RUN, function() {
-            (new CallRepository())->prune($this->getSettings()->retentionDays);
+            try {
+                Craft::$container->get(CallRepository::class)->prune($this->getSettings()->retentionDays);
+            } catch (\Throwable $e) {
+                Craft::error('Pruning MCP activity failed: ' . $e->getMessage(), 'mcp-activity');
+            }
         });
     }
 
