@@ -381,6 +381,13 @@ it('marks each event with a decorative icon for its action', function() {
         ['pencil', 'arrow-rotate-left', 'trash'],
     ));
     expect(array_filter($icons))->toHaveCount(3);
+
+    // The heading carries the robot glyph of Craft's own Settings → MCP item.
+    $headingSvgs = entrySidebarNodes($panel, './/h2//svg');
+    $robot = $pathData((string)Cp::iconSvg('@app/icons/light/robot.svg'));
+    expect($robot)->not->toBe('')
+        ->and($headingSvgs)->toHaveCount(1)
+        ->and($pathData((string)$headingSvgs[0]->ownerDocument->saveHTML($headingSvgs[0])))->toBe($robot);
 });
 
 it('shows the panel in Dutch to a Dutch control panel user', function() {
