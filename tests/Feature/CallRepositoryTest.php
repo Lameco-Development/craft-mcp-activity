@@ -46,12 +46,17 @@ it('saves a call and reads it back', function() {
     $repository->save($row);
 
     $stored = $repository->query()->where(['requestUid' => $row['requestUid']])->one();
+    // MySQL's JSON type reorders object keys; MariaDB keeps them.
+    $arguments = Json::decode($stored['arguments']);
+    ksort($arguments);
+    $expectedArguments = $row['arguments'];
+    ksort($expectedArguments);
     expect($stored)->not->toBeNull()
         ->and($stored['method'])->toBe('tools/call')
         ->and($stored['capability'])->toBe('entries.save')
         ->and($stored['outcome'])->toBe('success')
         ->and((int)$stored['durationMs'])->toBe(42)
-        ->and(Json::decode($stored['arguments']))->toBe($row['arguments'])
+        ->and($arguments)->toBe($expectedArguments)
         ->and(Json::decode($stored['elements']))->toBe($row['elements'])
         ->and($stored['dateCreated'])->not->toBeNull();
 });

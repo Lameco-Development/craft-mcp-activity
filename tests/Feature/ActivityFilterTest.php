@@ -546,7 +546,10 @@ it('stores no key that is not a plain name when the arguments exceed the size ca
     $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
 
     $rows = loggedRows();
-    expect($rows[0]['arguments'])->toBe(['entryIds' => ['truncated' => true], '#1' => ['truncated' => true]])
+    // MySQL's JSON type reorders object keys; MariaDB keeps them.
+    $arguments = $rows[0]['arguments'];
+    ksort($arguments);
+    expect($arguments)->toBe(['#1' => ['truncated' => true], 'entryIds' => ['truncated' => true]])
         ->and(json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))->not->toContain('0612345678');
 });
 

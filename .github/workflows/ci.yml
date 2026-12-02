@@ -1,0 +1,129 @@
+name: ci
+
+on:
+  pull_request:
+  # Release PRs created with GITHUB_TOKEN do not automatically run pull_request CI.
+  # release-please explicitly dispatches this workflow on the release PR branch.
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+      - name: Validate package metadata
+        run: composer validate --no-plugins --strict
+
+  ecs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, curl, dom, intl, mbstring, openssl, pdo, zip
+      # Resolve dependencies for this job's PHP, not the local platform pin.
+      - run: composer config --unset platform.php
+      - run: composer install --no-interaction --no-progress
+      - run: composer check-cs
+
+  phpstan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: bcmath, curl, dom, intl, mbstring, openssl, pdo, zip
+      # Resolve dependencies for this job's PHP, not the local platform pin.
+      - run: composer config --unset platform.php
+      - run: composer install --no-interaction --no-progress
+      - run: composer phpstan
+
+  tests:
+    name: tests (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: craft_mcp_activity_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    # Throwaway credentials for the service container above; phpunit.xml leaves these out so
+    # the environment provides them.
+    env:
+      CRAFT_DB_DRIVER: mysql
+      CRAFT_DB_SERVER: 127.0.0.1
+      CRAFT_DB_PORT: '3306'
+      CRAFT_DB_DATABASE: craft_mcp_activity_test
+      CRAFT_DB_USER: root
+      CRAFT_DB_PASSWORD: root
+      CRAFT_SECURITY_KEY: craft-mcp-activity-tests-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: bcmath, curl, dom, gd, intl, mbstring, openssl, pdo, pdo_mysql, zip
+      # Resolve dependencies for this job's PHP, not the local platform pin.
+      - run: composer config --unset platform.php
+      - run: composer install --no-interaction --no-progress
+      - run: composer audit
+      - run: composer test -- --display-deprecations
+
+  release-status:
+    # One required status covers normal same-repository PRs and dispatched release PRs.
+    # Keep write access in this no-checkout job; test jobs retain read-only tokens.
+    # Fork PRs cannot publish this status and need a reviewed same-repository branch.
+    if: >-
+      always() && (
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-please--branches--'))
+      )
+    needs: [package, ecs, phpstan, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          MATRIX_RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const results = JSON.parse(process.env.MATRIX_RESULTS);
+            const passed = ['package', 'ecs', 'phpstan', 'tests']
+              .every(job => results[job]?.result === 'success');
+            await github.rest.repos.createCommitStatus({
+              ...context.repo,
+              // PR jobs test the merge ref; rules require the status on the PR's head.
+              sha: context.payload.pull_request?.head.sha ?? context.sha,
+              context: 'release-ci',
+              state: passed ? 'success' : 'failure',
+              description: passed ? 'All package and PHP checks passed' : 'Package or PHP checks did not pass',
+              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            });
