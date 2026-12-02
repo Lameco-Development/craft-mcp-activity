@@ -95,8 +95,8 @@ class CallFormatter
     }
 
     /**
-     * The run cut where it may wrap: whole when it is short, else after each separator, and every UNBROKEN_LENGTH
-     * characters only when it has none.
+     * The run cut where it may wrap: whole when it is short or whitespace, else after each separator, and every
+     * UNBROKEN_LENGTH characters inside any piece still longer than that.
      *
      * @return list<string>
      */
@@ -105,35 +105,30 @@ class CallFormatter
         // Whole grapheme clusters, so a break never separates a letter from its accent.
         preg_match_all('/\X/u', $run, $matches);
         $graphemes = $matches[0];
-        if (count($graphemes) <= self::UNBROKEN_LENGTH) {
+        // Whitespace already lets the line wrap; a break beside it would only add an empty line.
+        if (count($graphemes) <= self::UNBROKEN_LENGTH || preg_match('/^\s+$/u', $run) === 1) {
             return [$run];
         }
 
-        $segments = [''];
-        $hasSeparator = false;
+        $pieces = [[]];
         foreach ($graphemes as $i => $grapheme) {
-            $segments[array_key_last($segments)] .= $grapheme;
+            $pieces[array_key_last($pieces)][] = $grapheme;
             $next = $graphemes[$i + 1] ?? null;
             // The ellipsis of a cut name stays with the character before it, never on a line of its own.
-            if ($next === null || $next === '…') {
-                continue;
+            if ($next !== null && $next !== '…' && in_array($grapheme, self::SEPARATORS, true)) {
+                $pieces[] = [];
             }
-            if (in_array($grapheme, self::SEPARATORS, true)) {
-                $hasSeparator = true;
-                $segments[] = '';
-            }
-        }
-        if ($hasSeparator) {
-            return $segments;
         }
 
         $segments = [];
-        foreach (array_chunk($graphemes, self::UNBROKEN_LENGTH) as $chunk) {
-            if ($segments !== [] && $chunk[0] === '…') {
-                $segments[array_key_last($segments)] .= implode('', $chunk);
-                continue;
+        foreach ($pieces as $piece) {
+            foreach (array_chunk($piece, self::UNBROKEN_LENGTH) as $j => $chunk) {
+                if ($j > 0 && $chunk[0] === '…') {
+                    $segments[array_key_last($segments)] .= implode('', $chunk);
+                    continue;
+                }
+                $segments[] = implode('', $chunk);
             }
-            $segments[] = implode('', $chunk);
         }
 
         return $segments;

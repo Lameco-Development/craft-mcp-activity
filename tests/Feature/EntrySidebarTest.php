@@ -11,6 +11,7 @@ use craft\models\Section_SiteSettings;
 use craft\web\CpScreenResponseBehavior;
 use craft\web\TemplateResponseBehavior;
 use lameco\mcpactivity\log\CallRepository;
+use lameco\mcpactivity\web\CallFormatter;
 use markhuot\craftpest\factories\User as UserFactory;
 use markhuot\craftpest\test\TestCase;
 use Pest\Support\HigherOrderTapProxy;
@@ -734,6 +735,29 @@ it('keeps the ellipsis of a cut app name on the line of the character before it'
     $app = entrySidebarNodes($panel, './/tr[td]/td[2]//*[@title]');
     expect($app)->toHaveCount(1)
         ->and(entrySidebarPieces($app[0]))->toBe([str_repeat('a', 22), str_repeat('a', 7) . '.…']);
+});
+
+it('breaks a long piece between separators every 22 characters', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    entrySidebarCall('2026-11-28 09:00', ['userLabel' => 'a.' . str_repeat('W', 60), 'elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-28 10:00', ['userLabel' => 'info@averyverylongcompanynameexample.nl', 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $sentences = entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]');
+    expect(entrySidebarPieces($sentences[0]))->toBe(['info@', 'averyverylongcompanyna', 'meexample.', 'nl saved'])
+        ->and(entrySidebarPieces($sentences[1]))->toBe(['a.', str_repeat('W', 22), str_repeat('W', 22), str_repeat('W', 16) . ' saved']);
+});
+
+it('never puts a break opportunity in or next to whitespace', function() {
+    $html = (new CallFormatter())->breakableHtml('ab' . str_repeat(' ', 30) . 'cd ' . str_repeat('x', 30) . "\t" . str_repeat('y', 25) . '.z');
+
+    expect($html)->toContain('<wbr>')
+        ->and($html)->not->toMatch('/\s<wbr>|<wbr>\s/u')
+        ->and(str_replace('<wbr>', '', $html))->toBe('ab' . str_repeat(' ', 30) . 'cd ' . str_repeat('x', 30) . "\t" . str_repeat('y', 25) . '.z');
 });
 
 it('shows a run of exactly 100 calls with its exact count', function() {
