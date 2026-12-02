@@ -14,6 +14,11 @@ use craft\helpers\Html;
 class CallFormatter
 {
     /**
+     * How many characters of an unbroken run breakableHtml keeps together.
+     */
+    private const UNBROKEN_LENGTH = 10;
+
+    /**
      * Lookups by ID for one render: a screen names the same users and elements in many rows.
      *
      * @var array<int, User|null>
@@ -58,12 +63,31 @@ class CallFormatter
     {
         $user = $this->viewableUser($call);
         if ($user === null) {
-            return Html::encode((string)$call['userLabel']);
+            return $this->breakableHtml((string)$call['userLabel']);
         }
-        $name = Html::encode($user->getName());
+        $name = $this->breakableHtml($user->getName());
         $url = $user->getCpEditUrl();
 
         return $url !== null ? Html::a($name, $url) : $name;
+    }
+
+    /**
+     * The text, encoded, with `<wbr>` break opportunities in its long unbroken runs, as Craft breaks long paths:
+     * a narrow column can then wrap a name such as a long username instead of widening past the sidebar.
+     */
+    public function breakableHtml(string $text): string
+    {
+        $parts = preg_split('/(\s+)/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return Html::encode($text);
+        }
+
+        return implode('', array_map(function(string $part) {
+            // Whole grapheme clusters, so a break never separates a letter from its accent.
+            preg_match_all('/\X{1,' . self::UNBROKEN_LENGTH . '}/u', $part, $matches);
+
+            return implode('<wbr>', array_map(fn(string $segment) => Html::encode($segment), $matches[0]));
+        }, $parts));
     }
 
     /**

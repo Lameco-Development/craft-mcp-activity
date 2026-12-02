@@ -11,9 +11,7 @@
                     {% for event in day.events %}
                         <tr>
                             <td class="thin topalign light"><time datetime="{{ event.datetime }}">{{ event.time }}</time></td>
-                            {# A table cell is never narrower than its min-content, which Craft's break-word (word-wrap) leaves
-                               as wide as one long unbroken name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
-                            <td class="topalign" style="overflow-wrap:anywhere">
+                            <td class="topalign">
                                 <div>{{ event.sentenceHtml|raw }}</div>
                                 {% set details = [event.viaHtml, event.linkHtml]|filter(part => part is not null) %}
                                 {% if details is not empty %}<div class="smalltext light">{{ details|join(' · ')|raw }}</div>{% endif %}

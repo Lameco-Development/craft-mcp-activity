@@ -383,8 +383,8 @@ it('names a draft and a user the viewer may not view without a link or their nam
 
     expect($panel)->not->toBeNull();
     $html = $panel->ownerDocument->saveHTML($panel);
-    $event = entrySidebarNodes($panel, './/tr')[0];
-    expect($html)->toContain('stored-label')
+    $event = entrySidebarNodes($panel, './/tr[td]')[0];
+    expect($panel->textContent)->toContain('stored-label')
         // A bare "draft" label without its link tells the viewer nothing the action does not.
         ->and(preg_replace('/\s+/', ' ', trim($event->textContent)))->toMatch('/edited a draft(?! draft)/')
         ->and(entrySidebarNodes($event, './/a'))->toBe([]);
@@ -659,6 +659,24 @@ function entrySidebarTwoSiteDraftLinks(craft\models\Site $primary, craft\models\
 
     return $links;
 }
+
+it('lets a long unbroken user name wrap at break opportunities, without inline styles', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $label = str_repeat('a', 60) . '<b>&' . str_repeat('c', 56);
+    entrySidebarCall('2026-11-28 10:00', ['userLabel' => $label, 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $sentence = entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]')[0];
+    expect(mb_strlen($label))->toBe(120)
+        ->and(trim($sentence->textContent))->toBe($label . ' saved')
+        ->and(entrySidebarNodes($sentence, './/wbr'))->not->toBe([])
+        ->and(entrySidebarNodes($sentence, './/b'))->toBe([])
+        ->and(entrySidebarNodes($panel, './/*[@style]'))->toBe([]);
+});
 
 it('hides the panel while Craft\'s MCP server is off', function() {
     $section = entrySidebarSection();

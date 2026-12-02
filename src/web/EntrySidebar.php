@@ -182,7 +182,7 @@ class EntrySidebar
             return null;
         }
         $isCut = mb_strlen($name) > self::APP_NAME_LENGTH;
-        $app = Html::tag('span', Html::encode($isCut ? mb_substr($name, 0, self::APP_NAME_LENGTH) . '…' : $name), [
+        $app = Html::tag('span', $this->formatter->breakableHtml($isCut ? mb_substr($name, 0, self::APP_NAME_LENGTH) . '…' : $name), [
             'title' => $isCut ? $name : null,
         ]);
 
