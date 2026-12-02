@@ -6,12 +6,21 @@ use craft\helpers\StringHelper;
 use craft\models\EntryType;
 use craft\models\Section;
 use craft\models\Section_SiteSettings;
+use craft\web\CpScreenResponseBehavior;
+use craft\web\TemplateResponseBehavior;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\tests\Support\Mcp;
 use markhuot\craftpest\factories\User as UserFactory;
 use markhuot\craftpest\test\TestCase;
 use markhuot\craftpest\web\TestableResponse;
 use Pest\Support\HigherOrderTapProxy;
+
+// craft-pest reuses the response object between requests, and Controller::asCpScreen() returns early
+// without setting the format when the behavior from an earlier screen is still attached.
+beforeEach(function() {
+    Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
+    Craft::$app->getResponse()->detachBehavior(TemplateResponseBehavior::NAME);
+});
 
 /**
  * The running test case, typed for static analysis: Pest binds `$this` in test closures dynamically.
@@ -105,12 +114,11 @@ function activityScreensEntry(): Entry
     return $entry;
 }
 
-it('refuses users without the permission', function() {
+it('refuses users without the Access MCP Activity permission', function() {
     $case = activityScreensCase();
     $id = activityScreensCall();
     $user = UserFactory::factory()->set('active', true)->create();
-    // Craft itself requires its "Access MCP Activity" permission for the plugin's CP URLs.
-    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity']);
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp']);
     $case->actingAs($user)->withExceptionHandling();
 
     $case->get('/admin/mcp-activity')->assertForbidden();
@@ -118,14 +126,15 @@ it('refuses users without the permission', function() {
     $case->get("/admin/mcp-activity/$id")->assertForbidden();
 });
 
-it('lets users with the permission see the list', function() {
+it('lets users with only the Access MCP Activity permission see the list and a call', function() {
     $case = activityScreensCase();
-    activityScreensCall();
+    $id = activityScreensCall();
     $user = UserFactory::factory()->set('active', true)->create();
-    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity', 'mcp-activity:view']);
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity']);
     $case->actingAs($user);
 
     $case->get('/admin/mcp-activity')->assertOk();
+    $case->get("/admin/mcp-activity/$id")->assertOk();
     expect(activityScreensIds(activityScreensTableData()))->toHaveCount(1);
 });
 

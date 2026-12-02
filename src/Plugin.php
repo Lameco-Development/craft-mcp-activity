@@ -6,9 +6,7 @@ use Craft;
 use craft\base\Model;
 use craft\base\Plugin as BasePlugin;
 use craft\events\RegisterUrlRulesEvent;
-use craft\events\RegisterUserPermissionsEvent;
 use craft\services\Gc;
-use craft\services\UserPermissions;
 use craft\web\UrlManager;
 use lameco\mcpactivity\log\ActivityFilter;
 use lameco\mcpactivity\log\CallRepository;
@@ -22,10 +20,10 @@ use yii\base\Event;
  */
 class Plugin extends BasePlugin
 {
-    public const PERMISSION_VIEW = 'mcp-activity:view';
+    // Craft's own "Access MCP Activity" permission, which exists only for plugins with a CP section,
+    // is the single gate for every MCP activity screen.
+    public const PERMISSION_ACCESS = 'accessPlugin-mcp-activity';
 
-    // Craft requires its own "Access MCP Activity" permission for every CP URL under the plugin's handle,
-    // and grants that permission only to plugins with a CP section.
     public bool $hasCpSection = true;
 
     public function init(): void
@@ -45,15 +43,6 @@ class Plugin extends BasePlugin
             }
         });
 
-        Event::on(UserPermissions::class, UserPermissions::EVENT_REGISTER_PERMISSIONS, function(RegisterUserPermissionsEvent $event) {
-            $event->permissions[] = [
-                'heading' => Craft::t('mcp-activity', 'MCP Activity'),
-                'permissions' => [
-                    self::PERMISSION_VIEW => ['label' => Craft::t('mcp-activity', 'View MCP activity')],
-                ],
-            ];
-        });
-
         Event::on(UrlManager::class, UrlManager::EVENT_REGISTER_CP_URL_RULES, function(RegisterUrlRulesEvent $event) {
             $event->rules['mcp-activity'] = 'mcp-activity/activity/index';
             $event->rules['mcp-activity/<id:\\d+>'] = 'mcp-activity/activity/view';
@@ -62,14 +51,10 @@ class Plugin extends BasePlugin
 
     public function getCpNavItem(): ?array
     {
-        if (!Craft::$app->getUser()->checkPermission(self::PERMISSION_VIEW)) {
-            return null;
-        }
+        $item = parent::getCpNavItem();
+        $item['label'] = Craft::t('mcp-activity', 'MCP activity');
 
-        return [
-            'label' => Craft::t('mcp-activity', 'MCP activity'),
-            'url' => 'mcp-activity',
-        ];
+        return $item;
     }
 
     protected function createSettingsModel(): ?Model

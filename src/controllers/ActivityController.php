@@ -37,7 +37,8 @@ class ActivityController extends Controller
         }
 
         $this->requireCpRequest();
-        $this->requirePermission(Plugin::PERMISSION_VIEW);
+        // Craft checks this permission itself for CP URLs under the plugin's handle, but not for action URLs.
+        $this->requirePermission(Plugin::PERMISSION_ACCESS);
 
         return true;
     }
