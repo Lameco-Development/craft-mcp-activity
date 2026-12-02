@@ -25,11 +25,21 @@ pest()->extend(TestCase::class)->use(RefreshesDatabase::class)
         $plugin = Craft::$app->getPlugins()->getPlugin('mcp-activity');
         $plugin->getMigrator()->up();
         // The plugin is still unreleased, so its schema lives in Install alone and changes without a
-        // migration. The test database holds no calls between runs (every test rolls back), so its
-        // table is rebuilt from Install for every run.
+        // migration. Never drop the table here: should the test profile ever point at a real
+        // database, its calls must survive. A missing table is created, a missing index added.
+        $db = Craft::$app->getDb();
+        $table = lameco\mcpactivity\log\CallRepository::TABLE;
         $install = new lameco\mcpactivity\migrations\Install();
-        $install->safeDown();
-        $install->safeUp();
+        if (!$db->tableExists($table, true)) {
+            $install->safeUp();
+        } else {
+            // Mirrors the indexes Install creates.
+            foreach ([['dateCreated'], ['userId'], ['oauthClientId'], ['capability'], ['requestUid'], ['sessionId', 'userId']] as $columns) {
+                if (craft\helpers\Db::findIndex($table, $columns) === null) {
+                    $install->createIndex(null, $table, $columns);
+                }
+            }
+        }
         if (Craft::$app->getPlugins()->getStoredPluginInfo($plugin->id)['schemaVersion'] !== $plugin->schemaVersion) {
             Craft::$app->getPlugins()->updatePluginVersionInfo($plugin);
         }
