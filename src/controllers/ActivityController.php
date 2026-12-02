@@ -39,6 +39,9 @@ class ActivityController extends Controller
         }
 
         $this->requireCpRequest();
+        if (!Plugin::isMcpEnabled()) {
+            throw new NotFoundHttpException();
+        }
         // Craft checks this permission itself for CP URLs under the plugin's handle, but not for action URLs.
         $this->requirePermission(Plugin::PERMISSION_ACCESS);
 

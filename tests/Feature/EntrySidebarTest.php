@@ -16,6 +16,30 @@ use markhuot\craftpest\factories\User as UserFactory;
 use markhuot\craftpest\test\TestCase;
 use Pest\Support\HigherOrderTapProxy;
 
+// The panel exists only while Craft's authenticated MCP server is on (R35); the test app has no MCP config.
+beforeEach(function() {
+    $settings = Craft::$app->get('mcp')->getSettings();
+    entrySidebarMcpEnabled($settings->enabled);
+    $settings->enabled = true;
+});
+
+afterEach(function() {
+    Craft::$app->get('mcp')->getSettings()->enabled = entrySidebarMcpEnabled();
+});
+
+/**
+ * Keeps the MCP server setting from before the test, so the test can restore it.
+ */
+function entrySidebarMcpEnabled(?bool $set = null): bool
+{
+    static $enabled = false;
+    if ($set !== null) {
+        $enabled = $set;
+    }
+
+    return $enabled;
+}
+
 function entrySidebarCase(): TestCase
 {
     $proxy = test();
@@ -395,4 +419,24 @@ it('shows the app name, also an app called "0", in a block that wraps long names
     // Self-reported names can be one long unbroken string; Craft's break-word utility keeps them inside the sidebar.
     $apps = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/ul/li/div[contains(concat(" ", @class, " "), " break-word ")]'));
     expect($apps)->toBe(['0']);
+});
+
+it('hides the panel while Craft\'s MCP server is off', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCase()->actingAs($user);
+    $settings = Craft::$app->get('mcp')->getSettings();
+
+    expect(entrySidebarPanel($entry))->not->toBeNull();
+
+    $settings->enabled = false;
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        $settings->enabled = true;
+    }
+
+    expect($panel)->toBeNull();
 });

@@ -8,6 +8,7 @@ use craft\models\Section;
 use craft\models\Section_SiteSettings;
 use craft\web\CpScreenResponseBehavior;
 use craft\web\TemplateResponseBehavior;
+use craft\web\twig\variables\Cp as CpVariable;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\tests\Support\Mcp;
 use markhuot\craftpest\factories\User as UserFactory;
@@ -20,7 +21,28 @@ use Pest\Support\HigherOrderTapProxy;
 beforeEach(function() {
     Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
     Craft::$app->getResponse()->detachBehavior(TemplateResponseBehavior::NAME);
+    // The screens exist only while Craft's authenticated MCP server is on (R35); the test app has no MCP config.
+    $settings = Craft::$app->get('mcp')->getSettings();
+    activityScreensMcpEnabled($settings->enabled);
+    $settings->enabled = true;
 });
+
+afterEach(function() {
+    Craft::$app->get('mcp')->getSettings()->enabled = activityScreensMcpEnabled();
+});
+
+/**
+ * Keeps the MCP server setting from before the test, so the test can restore it.
+ */
+function activityScreensMcpEnabled(?bool $set = null): bool
+{
+    static $enabled = false;
+    if ($set !== null) {
+        $enabled = $set;
+    }
+
+    return $enabled;
+}
 
 /**
  * The running test case, typed for static analysis: Pest binds `$this` in test closures dynamically.
@@ -508,4 +530,30 @@ it('shows its own messages for a missing response in Dutch, and an app\'s error 
         ->and($pages[1])->toContain('Geen antwoord')
         ->and($pages[2])->toMatch('#<td>No response</td>#');
     expect((new CallRepository())->query()->select('errorMessage')->where(['id' => $missing])->scalar())->toBe('No response');
+});
+
+it('hides the nav item and answers 404 while Craft\'s MCP server is off, keeping the calls', function() {
+    $case = activityScreensCase();
+    $id = activityScreensCall();
+    $user = UserFactory::factory()->set('active', true)->create();
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity']);
+    $case->actingAs($user)->withExceptionHandling();
+    $navLabels = fn() => array_column((new CpVariable())->nav(), 'label');
+    $settings = Craft::$app->get('mcp')->getSettings();
+
+    expect($navLabels())->toContain('MCP activity');
+
+    $settings->enabled = false;
+    try {
+        $labels = $navLabels();
+        $index = $case->get('/admin/mcp-activity')->getStatusCode();
+        $data = activityScreensTableData()->getStatusCode();
+        $view = $case->get("/admin/mcp-activity/$id")->getStatusCode();
+    } finally {
+        $settings->enabled = true;
+    }
+
+    expect($labels)->not->toContain('MCP activity')
+        ->and([$index, $data, $view])->toBe([404, 404, 404])
+        ->and((new CallRepository())->query()->where(['id' => $id])->exists())->toBeTrue();
 });
