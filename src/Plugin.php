@@ -58,7 +58,7 @@ class Plugin extends BasePlugin
     /**
      * Adds the MCP activity panel to the entry edit sidebar, below the blocks of other plugins.
      */
-    public function registerEntrySidebar(): void
+    private function registerEntrySidebar(): void
     {
         // Handlers run in the order they were added, and plugins add theirs during init or, like SEOmatic,
         // in a Plugins::EVENT_AFTER_LOAD_PLUGINS listener. Craft's init event fires after both.

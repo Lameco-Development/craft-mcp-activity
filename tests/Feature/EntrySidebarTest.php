@@ -520,22 +520,28 @@ it('places the panel after the sidebar blocks other plugins register while plugi
     $entry = entrySidebarEntry($section);
     entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
 
-    // Replays application start-up: this plugin's init, then another plugin's sidebar handler
-    // registered later in the same start-up, then Craft's end of initialisation.
+    // Replays application start-up: this plugin's init, then another plugin's sidebar handler added in a
+    // Plugins::EVENT_AFTER_LOAD_PLUGINS listener (as SEOmatic does), then Craft's end of initialisation.
     $classEvents = new ReflectionProperty(yii\base\Event::class, '_events');
-    $appEvents = new ReflectionProperty(yii\base\Component::class, '_events');
+    $componentEvents = new ReflectionProperty(yii\base\Component::class, '_events');
     $initialized = new ReflectionProperty(craft\web\Application::class, '_isInitialized');
+    $plugins = Craft::$app->getPlugins();
     $savedClassEvents = $classEvents->getValue();
-    $savedAppEvents = $appEvents->getValue(Craft::$app);
+    $savedAppEvents = $componentEvents->getValue(Craft::$app);
+    $savedPluginsEvents = $componentEvents->getValue($plugins);
     try {
         // Start-up already ran in this test app: drop its sidebar handlers and init callbacks before replaying it.
         yii\base\Event::off(Entry::class, craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML);
         Craft::$app->off(craft\web\Application::EVENT_INIT);
+        $plugins->off(craft\services\Plugins::EVENT_AFTER_LOAD_PLUGINS);
         $initialized->setValue(Craft::$app, false);
-        lameco\mcpactivity\Plugin::getInstance()->registerEntrySidebar();
-        yii\base\Event::on(Entry::class, craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML, function(craft\events\DefineHtmlEvent $event) {
-            $event->html .= '<fieldset id="other-plugin-sidebar"></fieldset>';
+        lameco\mcpactivity\Plugin::getInstance()->init();
+        $plugins->on(craft\services\Plugins::EVENT_AFTER_LOAD_PLUGINS, function() {
+            yii\base\Event::on(Entry::class, craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML, function(craft\events\DefineHtmlEvent $event) {
+                $event->html .= '<fieldset id="other-plugin-sidebar"></fieldset>';
+            });
         });
+        $plugins->trigger(craft\services\Plugins::EVENT_AFTER_LOAD_PLUGINS);
         $initialized->setValue(Craft::$app, true);
         Craft::$app->trigger(craft\web\Application::EVENT_INIT);
 
@@ -543,7 +549,8 @@ it('places the panel after the sidebar blocks other plugins register while plugi
         $panel = entrySidebarPanel($entry);
     } finally {
         $classEvents->setValue(null, $savedClassEvents);
-        $appEvents->setValue(Craft::$app, $savedAppEvents);
+        $componentEvents->setValue(Craft::$app, $savedAppEvents);
+        $componentEvents->setValue($plugins, $savedPluginsEvents);
         $initialized->setValue(Craft::$app, true);
     }
 
