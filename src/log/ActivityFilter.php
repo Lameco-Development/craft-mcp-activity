@@ -32,6 +32,7 @@ final class ActivityFilter extends ActionFilter
 
     // Tool and prompt names and session IDs come from the client. Only what reads as a name or an
     // ID is stored, so a secret, an address or markup sent in their place never reaches a column.
+    // The patterns admit dots and colons, so IP addresses are refused separately.
     private const CAPABILITY_PATTERN = '~^[A-Za-z0-9_.\-/]{1,128}\z~';
     private const SESSION_ID_PATTERN = '~^[A-Za-z0-9._:-]{1,128}\z~';
     private const INVALID = '[invalid]';
@@ -203,7 +204,10 @@ final class ActivityFilter extends ActionFilter
             // initialize gets its session ID only in the response.
             $sessionId = $result->getHeaders()->get('Mcp-Session-Id') ?? $sessionId;
         }
-        $sessionId = is_string($sessionId) && preg_match(self::SESSION_ID_PATTERN, $sessionId) === 1 ? $sessionId : null;
+        $uriSanitizer = Craft::$container->get(UriSanitizer::class);
+        $sessionId = is_string($sessionId) && preg_match(self::SESSION_ID_PATTERN, $sessionId) === 1 && !$uriSanitizer->containsIpLiteral($sessionId)
+            ? $sessionId
+            : null;
 
         $calls = Craft::$container->get(ExchangeParser::class)
             ->parse($this->requestBody, $responseBody, is_string($contentType) ? $contentType : null);
@@ -235,8 +239,8 @@ final class ActivityFilter extends ActionFilter
             $capability = $call->capability;
             $errorMessage = $call->errorMessage;
             if ($call->method === 'resources/read') {
-                $capability = $capability !== null ? Craft::$container->get(UriSanitizer::class)->sanitizeCapability($capability) : null;
-            } elseif ($capability !== null && preg_match(self::CAPABILITY_PATTERN, $capability) !== 1) {
+                $capability = $capability !== null ? $uriSanitizer->sanitizeCapability($capability) : null;
+            } elseif ($capability !== null && (preg_match(self::CAPABILITY_PATTERN, $capability) !== 1 || $uriSanitizer->containsIpLiteral($capability))) {
                 // The server echoes an unknown name in its error.
                 if ($errorMessage !== null && $capability !== '') {
                     $errorMessage = str_replace($capability, self::INVALID, $errorMessage);

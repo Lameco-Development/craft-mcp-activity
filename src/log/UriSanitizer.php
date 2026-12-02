@@ -62,17 +62,23 @@ final class UriSanitizer
             }
         }
 
-        // IPv6 first: an IPv4-mapped address would otherwise lose only its IPv4 tail.
-        $text = preg_replace_callback(self::IPV6_CANDIDATE, function(array $match): string {
-            $address = rtrim($match[0], '.');
+        return $this->redactIpAddresses(implode('', $pieces)) ?? $this->failed('');
+    }
 
-            return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
-                ? self::IP . substr($match[0], strlen($address))
-                : $match[0];
-        }, implode('', $pieces));
-        $text = $text !== null ? preg_replace(self::IPV4, self::IP, $text) : null;
+    /**
+     * Whether a client-sent name or ID holds an IP address, or is a host that URL parsers read as
+     * one (2130706433, 0x7f.0.0.1). True when PCRE fails, so the value is refused.
+     */
+    public function containsIpLiteral(string $value): bool
+    {
+        $redacted = $this->redactIpAddresses($value);
+        if ($redacted === null) {
+            $this->failed(null);
 
-        return $text ?? $this->failed('');
+            return true;
+        }
+
+        return $redacted !== $value || (str_contains($value, '.') && $this->isNumericHost($value));
     }
 
     /**
@@ -111,7 +117,9 @@ final class UriSanitizer
                 return $scheme . '://[redacted]';
             }
 
-            return $scheme . '://' . $this->withoutIpLiteral($host) . (str_contains($path, '@') ? '' : $path);
+            $path = str_contains($path, '@') ? '' : $this->redactIpAddresses($path);
+
+            return $path === null ? $this->failed(null) : $scheme . '://' . $this->withoutIpLiteral($host) . $path;
         }
 
         $opaque = preg_match(self::OPAQUE, $uri, $parts);
@@ -123,8 +131,11 @@ final class UriSanitizer
         }
 
         $kept = $this->beforeQuery($uri);
+        if (str_contains($kept, '@')) {
+            return $parts[0] . '[redacted]';
+        }
 
-        return str_contains($kept, '@') ? $parts[0] . '[redacted]' : $kept;
+        return $this->redactIpAddresses($kept) ?? $this->failed(null);
     }
 
     /**
@@ -140,14 +151,40 @@ final class UriSanitizer
 
         $colon = strpos($authority, ':');
         $host = $colon === false ? $authority : substr($authority, 0, $colon);
+
+        return $this->isNumericHost($host) ? self::IP . ($colon === false ? '' : substr($authority, $colon)) : $authority;
+    }
+
+    /**
+     * A host made only of decimal or 0x-prefixed labels.
+     */
+    private function isNumericHost(string $host): bool
+    {
         $labels = explode('.', str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
         foreach ($labels as $label) {
             if (!ctype_digit($label) && !(strlen($label) >= 2 && strncasecmp($label, '0x', 2) === 0 && ctype_xdigit(substr($label, 2) ?: '0'))) {
-                return $authority;
+                return false;
             }
         }
 
-        return self::IP . ($colon === false ? '' : substr($authority, $colon));
+        return true;
+    }
+
+    /**
+     * Replaces each IPv6 and dotted IPv4 address in the text. Null when PCRE fails.
+     */
+    private function redactIpAddresses(string $text): ?string
+    {
+        // IPv6 first: an IPv4-mapped address would otherwise lose only its IPv4 tail.
+        $text = preg_replace_callback(self::IPV6_CANDIDATE, function(array $match): string {
+            $address = rtrim($match[0], '.');
+
+            return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+                ? self::IP . substr($match[0], strlen($address))
+                : $match[0];
+        }, $text);
+
+        return $text !== null ? preg_replace(self::IPV4, self::IP, $text) : null;
     }
 
     private function beforeQuery(string $uri): string

@@ -524,6 +524,32 @@ it('stores no secret, address or markup a client sends in names, keys, headers o
     }
 });
 
+it('stores no IP address sent as a tool name or session ID', function(string $name, string $sessionId) {
+    mcpSignIn(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => $name]), ['Mcp-Session-Id' => $sessionId]);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    expect(loggedRows()[0])->toMatchArray(['capability' => '[invalid]', 'sessionId' => null]);
+})->with([
+    'IPv4' => ['10.0.0.1', '192.168.1.20'],
+    'IPv6' => ['fe80::1', '2001:db8::2'],
+    'IPv4 inside a name' => ['host/10.0.0.1', 'peer-192.168.1.20'],
+]);
+
+it('stores no key that is not a plain name when the arguments exceed the size cap', function() {
+    mcpSignIn(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create', 'arguments' => ['entryIds' => range(1, 3000), 'note: call 0612345678' => range(1, 3000)]]));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    $rows = loggedRows();
+    expect($rows[0]['arguments'])->toBe(['entryIds' => ['truncated' => true], '#1' => ['truncated' => true]])
+        ->and(json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))->not->toContain('0612345678');
+});
+
 it('keeps a session ID and a capability that look like what servers and tools use', function() {
     mcpSignIn(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'plugin/entries.save-draft_2']), ['Mcp-Session-Id' => 'a1B2.c3:d4_e5-f6']);
