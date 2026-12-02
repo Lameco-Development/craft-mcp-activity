@@ -4,6 +4,7 @@ namespace lameco\mcpactivity\web;
 
 use Craft;
 use craft\base\ElementInterface;
+use craft\elements\User;
 use craft\helpers\Cp;
 use craft\helpers\Html;
 
@@ -12,6 +13,18 @@ use craft\helpers\Html;
  */
 class CallFormatter
 {
+    /**
+     * Lookups by ID for one render: a screen names the same users and elements in many rows.
+     *
+     * @var array<int, User|null>
+     */
+    private array $users = [];
+
+    /**
+     * @var array<string, ElementInterface|null>
+     */
+    private array $elements = [];
+
     /**
      * The app's name as a row shows it: a personal access token may have no name, and the app's
      * self-reported clientInfo name stands in for it.
@@ -40,7 +53,14 @@ class CallFormatter
      */
     public function userHtml(array $call): string
     {
-        $user = $call['userId'] !== null ? Craft::$app->getUsers()->getUserById((int)$call['userId']) : null;
+        $user = null;
+        if ($call['userId'] !== null) {
+            $userId = (int)$call['userId'];
+            if (!array_key_exists($userId, $this->users)) {
+                $this->users[$userId] = Craft::$app->getUsers()->getUserById($userId);
+            }
+            $user = $this->users[$userId];
+        }
 
         return $user !== null
             ? Cp::elementChipHtml($user, ['hyperlink' => true])
@@ -54,7 +74,14 @@ class CallFormatter
     {
         $isElementType = is_subclass_of($type, ElementInterface::class);
         // Trashed elements can still be restored; Craft's chip shows them without a link.
-        $element = $isElementType ? Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]) : null;
+        $element = null;
+        if ($isElementType) {
+            $key = "$type:$id:$siteId";
+            if (!array_key_exists($key, $this->elements)) {
+                $this->elements[$key] = Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]);
+            }
+            $element = $this->elements[$key];
+        }
 
         if ($element !== null) {
             return Cp::elementChipHtml($element, ['hyperlink' => true]);

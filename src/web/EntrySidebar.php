@@ -77,8 +77,9 @@ class EntrySidebar
             ['saved', true] => Craft::t('mcp-activity', 'edited a draft'),
             ['deleted', true] => Craft::t('mcp-activity', 'deleted a draft'),
             ['saved', false] => Craft::t('mcp-activity', 'saved'),
+            ['restored', true] => Craft::t('mcp-activity', 'restored a draft'),
             ['deleted', false] => Craft::t('mcp-activity', 'deleted'),
-            ['restored', false], ['restored', true] => Craft::t('mcp-activity', 'restored'),
+            ['restored', false] => Craft::t('mcp-activity', 'restored'),
             default => (string)($item['action'] ?? ''),
         };
     }

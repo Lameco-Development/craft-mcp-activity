@@ -236,3 +236,43 @@ it('shows nothing without the permission or without events', function() {
     entrySidebarCase()->actingAs(entrySidebarUser($section, true));
     expect(entrySidebarPanel($quiet))->toBeNull();
 });
+
+it('labels a restored draft as restoring a draft', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId, 'action' => 'restored'])]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $events = entrySidebarNodes($panel, './/dl/div');
+    expect($events)->toHaveCount(1)
+        ->and(preg_replace('/\s+/', ' ', trim($events[0]->textContent)))->toContain('restored a draft');
+});
+
+it('stops at 25 events when a call names the entry more than once', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+
+    // The oldest call holds events 25 and 26: a draft edit and the canonical save it was applied in.
+    entrySidebarCall('2026-11-27 09:00', ['elements' => [
+        entrySidebarItem($draft, ['draftId' => $draft->draftId]),
+        entrySidebarItem($entry),
+    ]]);
+    for ($i = 0; $i < 24; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
+    }
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $events = entrySidebarNodes($panel, './/dl/div');
+    expect($events)->toHaveCount(25)
+        ->and(preg_replace('/\s+/', ' ', trim($events[24]->textContent)))->toContain('edited a draft');
+});
