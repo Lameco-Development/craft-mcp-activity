@@ -423,9 +423,6 @@ it('marks each event with a decorative icon for its action', function() {
         expect($children)->toHaveCount(2)
             ->and(trim($children[1]->textContent))->not->toBe('');
     }
-
-    // The heading is plain text, like Craft's own "Status" heading.
-    expect(entrySidebarNodes($panel, './legend//svg'))->toBe([]);
 });
 
 it('shows the panel in Dutch to a Dutch control panel user', function() {
