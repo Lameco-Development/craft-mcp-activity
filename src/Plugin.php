@@ -84,8 +84,8 @@ class Plugin extends BasePlugin
 
         $item = parent::getCpNavItem();
         $item['label'] = Craft::t('mcp-activity', 'MCP activity');
-        // The glyph of Craft's own Settings → MCP item; the CP nav passes it to Cp::iconSvg(), which accepts an alias path.
-        $item['icon'] = '@app/icons/light/robot.svg';
+        // A name from Craft's own icon set, which the CP nav renders itself.
+        $item['icon'] = 'clock-rotate-left';
 
         return $item;
     }

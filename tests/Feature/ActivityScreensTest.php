@@ -1,6 +1,7 @@
 <?php
 
 use craft\elements\Entry;
+use craft\helpers\Cp;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
 use craft\models\EntryType;
@@ -556,4 +557,15 @@ it('hides the nav item and answers 404 while Craft\'s MCP server is off, keeping
     expect($labels)->not->toContain('MCP activity')
         ->and([$index, $data, $view])->toBe([404, 404, 404])
         ->and((new CallRepository())->query()->where(['id' => $id])->exists())->toBeTrue();
+});
+
+it('marks the nav item with the clock (history) glyph', function() {
+    $user = UserFactory::factory()->set('active', true)->create();
+    Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'accessPlugin-mcp-activity']);
+    activityScreensCase()->actingAs($user);
+
+    $items = array_values(array_filter((new CpVariable())->nav(), fn(array $item) => $item['label'] === 'MCP activity'));
+
+    expect($items)->toHaveCount(1)
+        ->and((string)Cp::iconSvg($items[0]['icon']))->toBe((string)Cp::iconSvg('clock-rotate-left'));
 });
