@@ -2,77 +2,123 @@
 
 namespace lameco\mcpactivity\log;
 
+use Craft;
+
 /**
- * Removes the parts of a URI that can hold credentials or private data: userinfo, port, query and fragment.
+ * Redacts URIs before they are stored. Every narrower rule tried before kept producing an edge
+ * case where a credential survived, so this one is deliberately coarse: whatever it cannot
+ * prove harmless is replaced, at the cost of detail in the log.
  */
 final class UriSanitizer
 {
-    /**
-     * A hierarchical URL anywhere in a text, also glued to a label (`Resource:https://…`) or with
-     * JSON-escaped slashes. It runs up to whitespace: a quote or apostrophe may sit in userinfo,
-     * so it cannot be allowed to end a URL early.
-     */
-    private const HIERARCHICAL_URL = '~([A-Za-z][A-Za-z0-9+.-]*:)(//|\\\\/\\\\/)(\S*)~';
+    private const SCHEME = '[A-Za-z][A-Za-z0-9+.-]*';
 
-    /**
-     * An opaque `scheme:rest` token; it only applies to tokens that hold no hierarchical URL.
-     */
-    private const OPAQUE_URI = '~(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\S+~';
+    private const HIERARCHICAL = '~\A(' . self::SCHEME . ')://([^/?#]*)([^?#]*)~';
 
-    private const HAS_HIERARCHICAL_URL = '~[A-Za-z][A-Za-z0-9+.-]*:(//|\\\\/\\\\/)~';
-
-    /**
-     * The authority ends at the first slash, escaped or not; an @ after it belongs to the path.
-     */
-    private const AUTHORITY = '~\A((?:(?!\\\\/)[^/])*)(.*)\z~s';
+    private const OPAQUE = '~\A' . self::SCHEME . ':~';
 
     private const VALID_AUTHORITY = '~\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?\z~';
 
-    private const TRAILING_PUNCTUATION = '.,;:)]}\'"';
-
     /**
-     * Sanitizes every URI in a text, leaving the sentence punctuation that follows it.
-     * Returns null when PCRE fails, so the caller can tell a lost text from an empty one.
+     * Replaces each whitespace-separated piece that may hold a URL or an address with `[url]`,
+     * and cuts a piece that starts with a scheme at its query or fragment. Returns '' when PCRE
+     * fails, as the text may still hold credentials.
      */
-    public function sanitizeText(string $text): ?string
+    public function sanitizeErrorMessage(string $text): string
     {
-        $text = preg_replace_callback(self::HIERARCHICAL_URL, function(array $match): string {
-            $rest = rtrim($match[3], self::TRAILING_PUNCTUATION);
-
-            return $this->sanitizeUrl($match[1], $match[2], $rest) . substr($match[3], strlen($rest));
-        }, $text);
-        if ($text === null) {
-            return null;
+        // Byte mode on purpose: invalid UTF-8 cannot make the split fail, and a non-ASCII space
+        // that does not split only makes a piece, and thus the redaction, larger.
+        $pieces = preg_split('~(\s+)~', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($pieces === false) {
+            return $this->failed('');
         }
 
-        return preg_replace_callback(self::OPAQUE_URI, function(array $match): string {
-            if (preg_match(self::HAS_HIERARCHICAL_URL, $match[0])) {
-                return $match[0];
+        foreach ($pieces as $i => $piece) {
+            if ($i % 2 === 1) {
+                continue;
             }
-            $uri = rtrim($match[0], self::TRAILING_PUNCTUATION);
+            if (str_contains($piece, '://') || str_contains($piece, ':\/\/') || str_contains($piece, '@')) {
+                $pieces[$i] = '[url]';
+                continue;
+            }
+            $scheme = preg_match(self::OPAQUE, $piece);
+            if ($scheme === false) {
+                return $this->failed('');
+            }
+            if ($scheme === 1) {
+                $pieces[$i] = $this->beforeQuery($piece);
+            }
+        }
 
-            return (string)preg_replace('~[?#].*~s', '', $uri) . substr($match[0], strlen($uri));
-        }, $text);
+        return implode('', $pieces);
     }
 
     /**
-     * Keeps a URL's scheme, host and path; an authority that is no valid host[:port] once the
-     * userinfo is gone (a password with a raw slash, say) may still hold credentials, so the whole
-     * URL is replaced.
+     * Reduces a resources/read URI to `scheme://host[:port][/path]` or an opaque `scheme:rest`
+     * without query and fragment; anything else becomes `[redacted]`. Returns null when PCRE fails.
      */
-    private function sanitizeUrl(string $scheme, string $separator, string $rest): string
+    public function sanitizeCapability(string $uri): ?string
     {
-        $rest = (string)preg_replace('~[?#].*~s', '', $rest);
-        preg_match(self::AUTHORITY, $rest, $parts);
-        $authority = $parts[1] ?? '';
-        $path = $parts[2] ?? '';
-
-        $at = strrpos($authority, '@');
-        $host = $at === false ? $authority : substr($authority, $at + 1);
-        if (!preg_match(self::VALID_AUTHORITY, $host)) {
-            return $scheme . $separator . '[redacted]';
+        $uri = trim($uri);
+        $whitespace = preg_match('~\s~', $uri);
+        if ($whitespace === false) {
+            return $this->failed(null);
+        }
+        if ($whitespace === 1) {
+            return '[redacted]';
         }
 
-        return $scheme . $separator . preg_replace('~:\d+\z~', '', $host) . $path;
+        $hierarchical = preg_match(self::HIERARCHICAL, $uri, $parts);
+        if ($hierarchical === false) {
+            return $this->failed(null);
+        }
+        if ($hierarchical === 1) {
+            [, $scheme, $authority, $path] = $parts;
+            $afterScheme = substr($uri, strlen($scheme) + 3);
+            if (str_contains($afterScheme, '://') || str_contains($afterScheme, ':\/\/')) {
+                return '[redacted]';
+            }
+
+            $at = strrpos($authority, '@');
+            $host = $at === false ? $authority : substr($authority, $at + 1);
+            $valid = preg_match(self::VALID_AUTHORITY, $host);
+            if ($valid === false) {
+                return $this->failed(null);
+            }
+            if ($valid === 0) {
+                return $scheme . '://[redacted]';
+            }
+
+            return $scheme . '://' . $host . (str_contains($path, '@') ? '' : $path);
+        }
+
+        $opaque = preg_match(self::OPAQUE, $uri, $parts);
+        if ($opaque === false) {
+            return $this->failed(null);
+        }
+        if ($opaque === 0 || str_contains($uri, '://')) {
+            return '[redacted]';
+        }
+
+        $kept = $this->beforeQuery($uri);
+
+        return str_contains($kept, '@') ? $parts[0] . '[redacted]' : $kept;
+    }
+
+    private function beforeQuery(string $uri): string
+    {
+        return substr($uri, 0, strcspn($uri, '?#'));
+    }
+
+    /**
+     * @template T of string|null
+     * @param T $fallback
+     * @return T
+     */
+    private function failed(?string $fallback): ?string
+    {
+        Craft::error('Sanitizing URIs in an MCP call failed: ' . preg_last_error_msg(), 'mcp-activity');
+
+        return $fallback;
     }
 }
