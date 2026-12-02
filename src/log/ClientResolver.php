@@ -19,6 +19,12 @@ class ClientResolver
      */
     public function resolve(ServerRequestInterface $request): ?array
     {
+        // Craft loads the OAuth keys before League looks for a token, so a request without one would fail on missing
+        // keys instead of simply carrying no client; checked the way OAuth::authenticate() does.
+        if (!preg_match('/^\s*Bearer\s+\S/i', $request->getHeader('authorization')[0] ?? '')) {
+            return null;
+        }
+
         try {
             $request = Craft::$app->getOAuth()->resourceServer('mcp')->validateAuthenticatedRequest($request);
         } catch (OAuthServerException) {
@@ -38,7 +44,7 @@ class ClientResolver
                 ->from(Table::OAUTH_ACCESS_TOKENS)
                 ->where(['id' => (string)$request->getAttribute('oauth_access_token_id')])
                 ->scalar();
-            if (is_string($name) && $name !== '') {
+            if (is_string($name)) {
                 return ['clientId' => $clientId, 'label' => $name];
             }
         }
