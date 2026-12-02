@@ -122,12 +122,14 @@ class CallFormatter
 
         $segments = [];
         foreach ($pieces as $piece) {
-            foreach (array_chunk($piece, self::UNBROKEN_LENGTH) as $j => $chunk) {
-                if ($j > 0 && $chunk[0] === '…') {
-                    $segments[array_key_last($segments)] .= implode('', $chunk);
+            $chunkStart = count($segments);
+            while ($piece !== []) {
+                // An ellipsis due to start a chunk joins the chunk before it, and the chunk after it starts past it.
+                if (count($segments) > $chunkStart && $piece[0] === '…') {
+                    $segments[array_key_last($segments)] .= array_shift($piece);
                     continue;
                 }
-                $segments[] = implode('', $chunk);
+                $segments[] = implode('', array_splice($piece, 0, self::UNBROKEN_LENGTH));
             }
         }
 

@@ -901,6 +901,15 @@ it('looks at most 5 calls past the 100-call cap for one that continues the last 
         ->and($repository->reads)->toBeLessThanOrEqual(5);
 });
 
+it('never starts a segment with the ellipsis inside a long piece', function() {
+    $html = (new CallFormatter())->breakableHtml('a.' . str_repeat('W', 22) . '…' . str_repeat('W', 22) . '.nl');
+    $segments = explode('<wbr>', $html);
+
+    expect(implode('', $segments))->toBe('a.' . str_repeat('W', 22) . '…' . str_repeat('W', 22) . '.nl')
+        ->and(max(array_map(fn(string $segment) => grapheme_strlen($segment), $segments)))->toBeLessThanOrEqual(23)
+        ->and(array_filter($segments, fn(string $segment) => str_starts_with($segment, '…')))->toBe([]);
+});
+
 it('hides the panel while Craft\'s MCP server is off', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
