@@ -6,6 +6,7 @@ use Craft;
 use craft\base\Model;
 use craft\base\Plugin as BasePlugin;
 use craft\services\Gc;
+use lameco\mcpactivity\log\ActivityFilter;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\models\Settings;
 use yii\base\Event;
@@ -20,6 +21,9 @@ class Plugin extends BasePlugin
     public function init(): void
     {
         parent::init();
+
+        // Craft applies MCP filters to its authenticated action only.
+        Craft::$app->getConfig()->getMcp()->filters['mcp-activity'] = ActivityFilter::class;
 
         // GC can run during application startup and before Craft's own cleanup,
         // so a failed prune must not abort the request or the rest of GC.
