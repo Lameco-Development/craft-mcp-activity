@@ -41,19 +41,46 @@ class CallFormatter
      */
     public function userHtml(array $call): string
     {
-        $user = null;
-        if ($call['userId'] !== null) {
-            $userId = (int)$call['userId'];
-            if (!array_key_exists($userId, $this->users)) {
-                $this->users[$userId] = Craft::$app->getUsers()->getUserById($userId);
-            }
-            $user = $this->users[$userId];
-        }
+        $user = $this->viewableUser($call);
 
         // A chip shows the user's current name and links to their account, which only users who may view them should see.
-        return $user !== null && $this->canView($user)
+        return $user !== null
             ? Cp::elementChipHtml($user, ['hyperlink' => true])
             : Html::encode((string)$call['userLabel']);
+    }
+
+    /**
+     * The user's current name as a plain link to their account, or the stored label for a viewer who may not view them.
+     *
+     * @param array<string, mixed> $call
+     */
+    public function userLinkHtml(array $call): string
+    {
+        $user = $this->viewableUser($call);
+        if ($user === null) {
+            return Html::encode((string)$call['userLabel']);
+        }
+        $name = Html::encode($user->getName());
+        $url = $user->getCpEditUrl();
+
+        return $url !== null ? Html::a($name, $url) : $name;
+    }
+
+    /**
+     * @param array<string, mixed> $call
+     */
+    private function viewableUser(array $call): ?User
+    {
+        if ($call['userId'] === null) {
+            return null;
+        }
+        $userId = (int)$call['userId'];
+        if (!array_key_exists($userId, $this->users)) {
+            $this->users[$userId] = Craft::$app->getUsers()->getUserById($userId);
+        }
+        $user = $this->users[$userId];
+
+        return $user !== null && $this->canView($user) ? $user : null;
     }
 
     /**

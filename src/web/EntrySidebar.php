@@ -5,6 +5,7 @@ namespace lameco\mcpactivity\web;
 use Craft;
 use craft\elements\Entry;
 use craft\helpers\DateTimeHelper;
+use craft\helpers\Html;
 use craft\helpers\UrlHelper;
 use craft\web\View;
 use lameco\mcpactivity\log\CallRepository;
@@ -48,8 +49,11 @@ class EntrySidebar
                 $days[$day]['events'][] = [
                     'time' => $formatter->asTime($date, 'short'),
                     'datetime' => $date->format(DATE_ATOM),
-                    'userHtml' => $this->formatter->userHtml($call),
-                    'action' => $this->action($item),
+                    // One translatable sentence, so a language can put the user and the action in its own order.
+                    'sentenceHtml' => Craft::t('mcp-activity', '{user} {action}', [
+                        'user' => $this->formatter->userLinkHtml($call),
+                        'action' => Html::encode($this->action($item)),
+                    ]),
                     'linkHtml' => $this->linkHtml($item),
                     'app' => (string)$this->formatter->appName($call),
                 ];

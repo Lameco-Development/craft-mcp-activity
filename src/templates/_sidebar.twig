@@ -14,7 +14,7 @@
                             {# A table cell is never narrower than its min-content, which Craft's break-word (word-wrap) leaves
                                as wide as one long unbroken name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
                             <td class="topalign" style="overflow-wrap:anywhere">
-                                <div>{{ event.userHtml|raw }} {{ event.action }}</div>
+                                <div>{{ event.sentenceHtml|raw }}</div>
                                 {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
                                 {# The name is self-reported and can be "0", which is false in Twig. #}
                                 {% if event.app is not same as('') %}<div class="smalltext light">{{ event.app }}</div>{% endif %}

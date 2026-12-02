@@ -227,9 +227,25 @@ it('shows the latest 5 MCP events grouped by day to permitted users', function()
         ->and($texts[4])->toContain('editor')
         ->and($texts[4])->not->toContain('older-editor');
     expect(implode(' ', $texts))->not->toContain('reported by the app');
+});
 
-    $html = $panel->ownerDocument->saveHTML($panel);
-    expect($html)->toContain('data-id="' . $user->id . '"');
+it('names the user in one sentence with the action, as a plain link without a chip or avatar', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 10:00', ['userId' => $user->id, 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $sentence = entrySidebarNodes($panel, './/tr/td[2]/div[1]')[0];
+    $links = entrySidebarNodes($sentence, './a');
+    expect(preg_replace('/\s+/', ' ', trim($sentence->textContent)))->toBe($user->getName() . ' saved')
+        ->and($links)->toHaveCount(1)
+        // The viewer is the user, whose own account Craft links as "myaccount".
+        ->and($links[0]->getAttribute('href'))->toBe(UrlHelper::cpUrl('myaccount'))
+        ->and(entrySidebarNodes($panel, './/*[@data-id or contains(@class, "chip") or contains(@class, "thumb") or contains(@class, "status")]'))->toBe([]);
 });
 
 it('links a draft edit to the draft and a save to its revision, without a chip for the entry itself', function() {

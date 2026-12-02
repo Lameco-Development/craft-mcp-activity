@@ -57,6 +57,7 @@ return [
     'revision' => 'revisie',
     'saved' => 'heeft dit item opgeslagen',
     '{ms} ms' => '{ms} ms',
+    '{user} {action}' => '{user} {action}',
     '{type} #{id}' => '{type} #{id}',
     '{type} {id} (no longer exists)' => '{type} {id} (bestaat niet meer)',
 ];
