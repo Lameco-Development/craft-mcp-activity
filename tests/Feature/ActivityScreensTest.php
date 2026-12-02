@@ -432,3 +432,14 @@ it('lists nested elements under their owner', function() {
         ->and($groups[2]['ownerText'])->toContain('999999')->toContain('no longer exists')
         ->and($groups[2]['elements'])->toBe([$orphan->id]);
 });
+
+it('searches the app name a row shows, also when the app gave no client label', function() {
+    $case = activityScreensCase();
+    $unnamed = activityScreensCall(['clientLabel' => null, 'clientInfoName' => 'windsurf-ide']);
+    $emptyName = activityScreensCall(['clientLabel' => '', 'clientInfoName' => 'windsurf-cli']);
+    // The App column shows the client label here, not the self-reported name.
+    activityScreensCall(['clientLabel' => 'Cursor', 'clientInfoName' => 'windsurf-shadow']);
+    $case->actingAs(Mcp::admin());
+
+    expect(activityScreensIds(activityScreensTableData(['search' => 'windsurf'])))->toEqualCanonicalizing([$unnamed, $emptyName]);
+});

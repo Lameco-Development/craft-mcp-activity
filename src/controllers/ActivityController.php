@@ -186,7 +186,8 @@ class ActivityController extends Controller
             $query->andWhere(['or',
                 [$like, 'capability', $filters['search']],
                 [$like, 'userLabel', $filters['search']],
-                [$like, 'clientLabel', $filters['search']],
+                // The app name the App column and filter show, not only the client label.
+                [$like, new Expression(self::APP_NAME), $filters['search']],
             ]);
         }
 
