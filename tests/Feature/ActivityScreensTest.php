@@ -324,6 +324,8 @@ it('filters on the app name a row shows when the app gave no client label', func
     expect($html)->toContain('value="cursor-ide"')
         ->and(array_column($rows, 'id'))->toBe([$fallback])
         ->and($rows[0]['app'] ?? null)->toBe('cursor-ide');
+    // The App filter shows the name alone; the detail screen carries the self-reported note.
+    expect($html)->not->toContain('reported by the app');
 });
 
 it('shows and filters an app that calls itself "0" by that name', function() {
@@ -333,9 +335,21 @@ it('shows and filters an app that calls itself "0" by that name', function() {
     $case->actingAs(Mcp::admin());
 
     $rows = activityScreensTableData(['client' => '0'])->json()->json('data');
+    $view = activityScreensCase()->get("/admin/mcp-activity/$zero")->assertOk()->content;
 
     expect(array_column($rows, 'id'))->toBe([$zero])
-        ->and($rows[0]['app'] ?? null)->toBe('0');
+        ->and($rows[0]['app'] ?? null)->toBe('0')
+        ->and($view)->toMatch('#App</th>\s*<td>0</td>#')
+        ->toContain('App name as reported by the app; not verified.');
+});
+
+it('notes the self-reported app name for an app called "0" that sent no client info', function() {
+    $case = activityScreensCase();
+    $id = activityScreensCall(['clientLabel' => '0', 'clientInfoName' => null, 'clientInfoVersion' => null]);
+    $case->actingAs(Mcp::admin());
+
+    expect($case->get("/admin/mcp-activity/$id")->assertOk()->content)
+        ->toContain('App name as reported by the app; not verified.');
 });
 
 it('matches a stored app label with surrounding spaces by its exact option value', function() {
@@ -449,16 +463,6 @@ it('searches the app name a row shows, also when the app gave no client label', 
     expect(activityScreensIds(activityScreensTableData(['search' => 'windsurf'])))->toEqualCanonicalizing([$unnamed, $emptyName]);
 });
 
-it('labels the app filter without a note that the name is self-reported', function() {
-    $case = activityScreensCase();
-    activityScreensCall();
-    $case->actingAs(Mcp::admin());
-
-    $html = $case->get('/admin/mcp-activity')->assertOk()->content;
-
-    expect($html)->toContain('value="Claude"');
-    expect($html)->not->toContain('reported by the app');
-});
 
 it('shows the list in Dutch to a Dutch control panel user', function() {
     $case = activityScreensCase();

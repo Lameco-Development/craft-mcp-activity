@@ -381,3 +381,18 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
         ->toContain('heeft een concept bewerkt')
         ->toContain('Alle MCP-activiteit van dit item bekijken');
 });
+
+it('shows the app name, also an app called "0", in a block that wraps long names', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 10:00', ['clientLabel' => '0', 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    // Self-reported names can be one long unbroken string; Craft's break-word utility keeps them inside the sidebar.
+    $apps = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/ul/li/div[contains(concat(" ", @class, " "), " break-word ")]'));
+    expect($apps)->toBe(['0']);
+});

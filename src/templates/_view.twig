@@ -1,8 +1,10 @@
+{# An app may call itself "0", which Twig treats as false; only null or an empty string means no name. #}
+{% set hasAppName = appLabel is not same as('') or clientInfoLabel is not same as('') %}
 {% set rows = [
     {label: 'Date'|t('mcp-activity'), value: date},
     {label: 'User'|t('mcp-activity'), html: userHtml},
     {label: 'App'|t('mcp-activity'), value: appLabel},
-    {label: 'Client info'|t('mcp-activity'), value: clientInfoLabel, footnote: appLabel or clientInfoLabel ? 'App name as reported by the app; not verified.'|t('mcp-activity') : null},
+    {label: 'Client info'|t('mcp-activity'), value: clientInfoLabel, footnote: hasAppName ? 'App name as reported by the app; not verified.'|t('mcp-activity') : null},
     {label: 'OAuth client ID'|t('mcp-activity'), value: call.oauthClientId},
     {label: 'Session ID'|t('mcp-activity'), value: call.sessionId},
     {label: 'Request ID'|t('mcp-activity'), value: call.requestUid},
