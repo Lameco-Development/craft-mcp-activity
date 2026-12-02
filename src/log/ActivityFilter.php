@@ -131,6 +131,7 @@ final class ActivityFilter extends ActionFilter
         $summary = Craft::$container->get(ArgumentSummary::class);
         $repository = Craft::$container->get(CallRepository::class);
         $user = Craft::$app->getUser()->getIdentity();
+        $userId = $user instanceof User ? $user->id : null;
         $requestUid = StringHelper::UUID();
         $sessionClientInfo = false;
 
@@ -142,7 +143,7 @@ final class ActivityFilter extends ActionFilter
             $clientInfo = $call->clientInfo;
             if ($clientInfo === null && $sessionId !== null) {
                 if ($sessionClientInfo === false) {
-                    $sessionClientInfo = $this->sessionClientInfo($repository, $sessionId);
+                    $sessionClientInfo = $this->sessionClientInfo($repository, $sessionId, $userId);
                 }
                 $clientInfo = $sessionClientInfo;
             }
@@ -150,7 +151,7 @@ final class ActivityFilter extends ActionFilter
             try {
                 $repository->save([
                     'requestUid' => $requestUid,
-                    'userId' => $user instanceof User ? $user->id : null,
+                    'userId' => $userId,
                     'userLabel' => $user instanceof User ? $user->username : null,
                     'oauthClientId' => $this->client['clientId'] ?? null,
                     'clientLabel' => $this->limit($this->client['label'] ?? null),
@@ -175,13 +176,15 @@ final class ActivityFilter extends ActionFilter
     }
 
     /**
-     * @return array<string, mixed>|null the clientInfo of the session's latest initialize call
+     * A session ID comes from the client, so only the same user's initialize may lend its client name.
+     *
+     * @return array<string, mixed>|null the clientInfo of the latest initialize call in the session by this user
      */
-    private function sessionClientInfo(CallRepository $repository, string $sessionId): ?array
+    private function sessionClientInfo(CallRepository $repository, string $sessionId, ?int $userId): ?array
     {
         $row = $repository->query()
             ->select(['name' => 'clientInfoName', 'version' => 'clientInfoVersion'])
-            ->where(['sessionId' => $sessionId, 'method' => 'initialize'])
+            ->where(['sessionId' => $sessionId, 'userId' => $userId, 'method' => 'initialize'])
             ->orderBy(['id' => SORT_DESC])
             ->one();
 

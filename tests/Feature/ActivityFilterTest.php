@@ -185,6 +185,24 @@ it('fills clientInfo from the session initialize row', function() {
     ]);
 });
 
+it('never takes the client name from another user\'s initialize in the same session', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'claude-ai', 'version' => '1.2']]));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1), ['Mcp-Session-Id' => 'session-a']));
+
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(2, 'tools/call', ['name' => 'drafts_create']), ['Mcp-Session-Id' => 'session-a']);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(2), ['Mcp-Session-Id' => 'session-a']));
+
+    $call = loggedRows()[1];
+    expect([$call['method'], $call['sessionId'], $call['clientInfoName'], $call['clientInfoVersion']])
+        ->toBe(['tools/call', 'session-a', null, null]);
+});
+
 it('skips read-only tools when logReads is off but keeps writes, errors and initialize', function() {
     Plugin::getInstance()->setSettings(['logReads' => false]);
     Craft::$app->getUser()->setIdentity(Mcp::admin());
