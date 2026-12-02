@@ -118,6 +118,7 @@ class ActivityController extends Controller
                 'appLabel' => (string)$call['clientLabel'],
                 'clientInfoLabel' => trim($call['clientInfoName'] . ' ' . $call['clientInfoVersion']),
                 'outcomeLabel' => $this->outcomeLabel($call['outcome']),
+                'errorMessage' => $this->errorMessage($call),
                 'argumentsJson' => $arguments !== null
                     ? Json::encode($arguments, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                     : null,
@@ -253,6 +254,26 @@ class ActivityController extends Controller
         $date = DateTimeHelper::toDateTime($value);
 
         return $date !== false ? Craft::$app->getFormatter()->asDatetime($date, 'short') : $value;
+    }
+
+    /**
+     * The error text as logged, with the plugin's own messages for a missing response translated for display.
+     * Only protocol errors can carry them; a tool's own error text is shown as the tool sent it.
+     *
+     * @param array<string, mixed> $call
+     */
+    private function errorMessage(array $call): ?string
+    {
+        $message = $call['errorMessage'];
+        if ($call['outcome'] !== 'protocolError') {
+            return $message;
+        }
+
+        return match ($message) {
+            'No readable response' => Craft::t('mcp-activity', 'No readable response'),
+            'No response' => Craft::t('mcp-activity', 'No response'),
+            default => $message,
+        };
     }
 
     private function outcomeLabel(string $outcome): string

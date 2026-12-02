@@ -483,3 +483,29 @@ it('shows the list in Dutch to a Dutch control panel user', function() {
         ->toContain('Nog geen MCP-aanroepen gelogd.')
         ->and($rows[0]['outcome'] ?? null)->toBe('Geslaagd');
 });
+
+it('shows its own messages for a missing response in Dutch, and an app\'s error text as sent', function() {
+    $case = activityScreensCase();
+    $unreadable = activityScreensCall(['outcome' => 'protocolError', 'errorMessage' => 'No readable response']);
+    $missing = activityScreensCall(['outcome' => 'protocolError', 'errorMessage' => 'No response']);
+    $tool = activityScreensCall(['outcome' => 'toolError', 'errorMessage' => 'No response']);
+    $case->actingAs(Mcp::admin());
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+
+    try {
+        $pages = array_map(function(int $id) use ($case) {
+            // Each screen needs a response without the previous screen's behavior; see beforeEach.
+            Craft::$app->getResponse()->detachBehavior(CpScreenResponseBehavior::NAME);
+
+            return (string)$case->get("/admin/mcp-activity/$id")->assertOk()->content;
+        }, [$unreadable, $missing, $tool]);
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($pages[0])->toContain('Geen leesbaar antwoord')
+        ->and($pages[1])->toContain('Geen antwoord')
+        ->and($pages[2])->toMatch('#<td>No response</td>#');
+    expect((new CallRepository())->query()->select('errorMessage')->where(['id' => $missing])->scalar())->toBe('No response');
+});
