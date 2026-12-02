@@ -49,6 +49,7 @@ class EntrySidebar
                     'time' => $formatter->asTime($date, 'short'),
                     'userHtml' => $this->formatter->userHtml($call),
                     'action' => $this->action($item),
+                    'icon' => $this->icon($item),
                     'linkHtml' => $this->linkHtml($item),
                     'app' => (string)$this->formatter->appName($call),
                 ];
@@ -81,6 +82,21 @@ class EntrySidebar
             ['deleted', false] => Craft::t('mcp-activity', 'deleted'),
             ['restored', false] => Craft::t('mcp-activity', 'restored'),
             default => (string)($item['action'] ?? ''),
+        };
+    }
+
+    /**
+     * The name of the icon in Craft's own set for the event's action.
+     *
+     * @param array<string, mixed> $item
+     */
+    private function icon(array $item): ?string
+    {
+        return match ($item['action'] ?? '') {
+            'saved' => 'pencil',
+            'deleted' => 'trash',
+            'restored' => 'arrow-rotate-left',
+            default => null,
         };
     }
 

@@ -71,6 +71,8 @@ class Plugin extends BasePlugin
     {
         $item = parent::getCpNavItem();
         $item['label'] = Craft::t('mcp-activity', 'MCP activity');
+        // A name from Craft's own icon set, which the CP nav renders itself.
+        $item['icon'] = 'clock-rotate-left';
 
         return $item;
     }

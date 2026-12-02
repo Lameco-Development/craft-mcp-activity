@@ -2,6 +2,7 @@
 
 use craft\elements\Entry;
 use craft\elements\User;
+use craft\helpers\Cp;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
 use craft\helpers\UrlHelper;
@@ -323,4 +324,37 @@ it('counts a request with several calls as one event before the limit of 25', fu
     expect($texts)->toHaveCount(25)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
         ->and($texts[24])->toContain('oldest-editor');
+});
+
+it('marks each event with a decorative icon for its action', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    entrySidebarCall('2026-11-28 08:00', ['elements' => [entrySidebarItem($entry, ['action' => 'deleted'])]]);
+    entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry, ['action' => 'restored'])]]);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    // An icon is recognised by its path data: the panel's SVG and Craft's own differ only in serialisation.
+    $pathData = function(string $svg): string {
+        $document = new DOMDocument();
+        @$document->loadHTML($svg);
+
+        return (string)(new DOMXPath($document))->query('//path/@d')->item(0)?->nodeValue;
+    };
+    $icons = array_map(function(DOMElement $event) use ($pathData) {
+        $svgs = entrySidebarNodes($event, './/svg[@aria-hidden="true"]');
+
+        return count($svgs) === 1 ? $pathData((string)$svgs[0]->ownerDocument->saveHTML($svgs[0])) : null;
+    }, entrySidebarNodes($panel, './/ul/li'));
+
+    // Newest first: saved, restored, deleted.
+    expect($icons)->toBe(array_map(
+        fn(string $icon) => $pathData((string)Cp::iconSvg($icon)),
+        ['pencil', 'arrow-rotate-left', 'trash'],
+    ));
+    expect(array_filter($icons))->toHaveCount(3);
 });
