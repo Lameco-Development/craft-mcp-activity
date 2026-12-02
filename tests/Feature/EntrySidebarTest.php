@@ -382,6 +382,14 @@ it('marks each event with a decorative icon for its action', function() {
     ));
     expect(array_filter($icons))->toHaveCount(3);
 
+    // The icon and its action text form one unit, so the sidebar never wraps between them.
+    foreach (entrySidebarNodes($panel, './/ul/li') as $event) {
+        $unit = entrySidebarNodes($event, './/svg[@aria-hidden="true"]')[0]->parentNode->parentNode;
+        $children = array_values(array_filter(iterator_to_array($unit->childNodes), fn(DOMNode $node) => $node instanceof DOMElement));
+        expect($children)->toHaveCount(2)
+            ->and(trim($children[1]->textContent))->not->toBe('');
+    }
+
     // The heading carries the clock (history) glyph.
     $headingSvgs = entrySidebarNodes($panel, './/h2//svg');
     $clock = $pathData((string)Cp::iconSvg('clock-rotate-left'));
