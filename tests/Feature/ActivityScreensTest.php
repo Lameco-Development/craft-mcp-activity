@@ -459,3 +459,23 @@ it('labels the app filter without a note that the name is self-reported', functi
     expect($html)->toContain('value="Claude"');
     expect($html)->not->toContain('reported by the app');
 });
+
+it('shows the list in Dutch to a Dutch control panel user', function() {
+    $case = activityScreensCase();
+    activityScreensCall();
+    $case->actingAs(Mcp::admin());
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+
+    try {
+        $html = $case->get('/admin/mcp-activity')->assertOk()->content;
+        $rows = activityScreensTableData()->json()->json('data');
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($html)->toContain('Filters toepassen')
+        ->toContain('Resultaat')
+        ->toContain('Nog geen MCP-aanroepen gelogd.')
+        ->and($rows[0]['outcome'] ?? null)->toBe('Geslaagd');
+});

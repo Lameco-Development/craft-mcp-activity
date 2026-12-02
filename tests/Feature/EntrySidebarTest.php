@@ -358,3 +358,26 @@ it('marks each event with a decorative icon for its action', function() {
     ));
     expect(array_filter($icons))->toHaveCount(3);
 });
+
+it('shows the panel in Dutch to a Dutch control panel user', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+
+    entrySidebarCase()->actingAs($user);
+    $language = Craft::$app->language;
+    Craft::$app->language = 'nl';
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        Craft::$app->language = $language;
+    }
+
+    expect($panel)->not->toBeNull();
+    $text = preg_replace('/\s+/', ' ', (string)$panel?->textContent);
+    expect($text)->toContain('MCP-activiteit')
+        ->toContain('heeft een concept bewerkt')
+        ->toContain('Alle MCP-activiteit van dit item bekijken');
+});
