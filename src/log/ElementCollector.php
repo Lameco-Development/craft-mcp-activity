@@ -46,7 +46,8 @@ final class ElementCollector
     private array $appliedDraftIds = [];
 
     /**
-     * The note Craft writes when it applies a draft that has no notes of its own.
+     * The note Craft writes when it applies a draft that has no notes of its own. It holds only
+     * for the revision of that apply, so it is dropped once that revision or the apply is done.
      *
      * @var array<int, string> generated note by canonical ID
      */
@@ -69,6 +70,7 @@ final class ElementCollector
         // revision event, which carries the notes createRevision() is about to store.
         Craft::$app->getRevisions()->on(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
         Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
+        Craft::$app->getDrafts()->on(Drafts::EVENT_AFTER_APPLY_DRAFT, [$this, 'handleAfterApplyDraft']);
         $elements = Craft::$app->getElements();
         $elements->on(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->on(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -86,6 +88,7 @@ final class ElementCollector
 
         Craft::$app->getRevisions()->off(Revisions::EVENT_BEFORE_CREATE_REVISION, [$this, 'handleBeforeCreateRevision']);
         Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, [$this, 'handleBeforeApplyDraft']);
+        Craft::$app->getDrafts()->off(Drafts::EVENT_AFTER_APPLY_DRAFT, [$this, 'handleAfterApplyDraft']);
         $elements = Craft::$app->getElements();
         $elements->off(Elements::EVENT_AFTER_SAVE_ELEMENT, [$this, 'handleAfterSave']);
         $elements->off(Elements::EVENT_AFTER_DELETE_ELEMENT, [$this, 'handleAfterDelete']);
@@ -111,7 +114,9 @@ final class ElementCollector
             return;
         }
 
-        $generated = $this->generatedApplyNotes[(int)$event->canonical->id] ?? null;
+        $canonicalId = (int)$event->canonical->id;
+        $generated = $this->generatedApplyNotes[$canonicalId] ?? null;
+        unset($this->generatedApplyNotes[$canonicalId]);
         if ($generated !== null && $event->revisionNotes === $generated) {
             $event->revisionNotes .= ' · ' . $this->revisionNote;
         }
@@ -139,6 +144,17 @@ final class ElementCollector
         } catch (\Throwable $e) {
             Craft::error('Could not note an applied draft: ' . $e->getMessage(), 'mcp-activity');
         }
+    }
+
+    /**
+     * Craft reuses a revision made in the same second, so an apply may create no revision to
+     * take the generated note.
+     *
+     * @internal
+     */
+    public function handleAfterApplyDraft(DraftEvent $event): void
+    {
+        unset($this->generatedApplyNotes[(int)$event->canonical->id]);
     }
 
     /**
@@ -178,6 +194,11 @@ final class ElementCollector
         try {
             $element = $event->element;
             if ($element->getIsRevision() || isset($this->appliedDraftIds[(int)$element->id])) {
+                return;
+            }
+            // Deleting an applied draft deletes the nested entries it owns too; their copies now
+            // belong to the canonical element.
+            if ($element instanceof NestedElementInterface && isset($this->appliedDraftIds[(int)$element->getPrimaryOwnerId()])) {
                 return;
             }
 

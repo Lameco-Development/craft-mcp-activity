@@ -6,6 +6,7 @@ use craft\enums\PropagationMethod;
 use craft\fieldlayoutelements\CustomField;
 use craft\fields\Matrix;
 use craft\helpers\Db;
+use craft\helpers\ElementHelper;
 use craft\models\EntryType;
 use craft\models\FieldLayout;
 use craft\models\FieldLayoutTab;
@@ -102,7 +103,11 @@ it('records nothing outside start and stop', function() {
     elementCollectorEntry($section, 'Before');
     $collector->start('Claude');
     $collector->stop();
-    elementCollectorEntry($section, 'After');
+    $after = elementCollectorEntry($section, 'After');
+
+    // The note handler acts whether or not the collector is collecting, so a note on a save after
+    // stop() shows that a listener stayed attached; start() resets the items, so they cannot.
+    expect(elementCollectorRefetch($after)->getCurrentRevision()->revisionNotes)->toBeNull();
 
     $collector->start('Claude');
     expect($collector->stop())->toBe([]);
@@ -174,6 +179,9 @@ it('links the new revision when an outdated draft is applied', function() {
     elementCollectorAgeRevisions($entry);
     // A draft older than its entry's last change, so applying it first merges the entry's changes.
     Db::update(Table::ELEMENTS, ['dateCreated' => Db::prepareDateForDb(new DateTime('-2 hours'))], ['id' => $draft->id]);
+    // applyDraft() checks the dateCreated of the object it is given, so it gets the backdated one.
+    $draft = Entry::find()->drafts()->id($draft->id)->status(null)->one();
+    expect(ElementHelper::isOutdated($draft))->toBeTrue();
     $collector = new ElementCollector();
 
     $collector->start('Claude');
@@ -212,6 +220,27 @@ it('records a nested entry with its ownerId', function() {
             'ownerId' => $entry->id,
             'action' => 'saved',
         ]);
+});
+
+it('records no deletion for the nested entries of an applied draft', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->setFieldValue('ecBlocks', [
+        'entries' => ['new1' => ['type' => 'ecBlock', 'title' => 'Block', 'enabled' => true]],
+        'sortOrder' => ['new1'],
+    ]);
+    expect(Craft::$app->getElements()->saveElement($draft))->toBeTrue();
+    expect(Entry::find()->ownerId($draft->id)->field('ecBlocks')->status(null)->ids())->toHaveCount(1);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    $items = $collector->stop();
+
+    expect(Entry::find()->ownerId($entry->id)->field('ecBlocks')->status(null)->ids())->toHaveCount(1)
+        ->and(array_column($items, 'action'))->not->toContain('deleted');
 });
 
 it('records deleted and restored entries', function() {
@@ -286,6 +315,28 @@ it('keeps the notes of an applied draft', function() {
 
     $collector->start('Claude');
     Craft::$app->getDrafts()->applyDraft($draft);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});
+
+it('marks only the note of the apply that generated it', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->applyDraft($draft);
+    elementCollectorAgeRevisions($entry);
+    // A later save of the same entry whose own note reads like the first apply's generated text.
+    $entry = elementCollectorRefetch($entry);
+    $entry->title = 'Fixed';
+    $entry->setRevisionNotes('Applied “Draft 1”');
+    Craft::$app->getElements()->saveElement($entry);
     $collector->stop();
 
     expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
