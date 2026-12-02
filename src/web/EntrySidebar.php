@@ -34,6 +34,13 @@ class EntrySidebar
      */
     private const MAX_CALLS = 100;
 
+    /**
+     * How many calls past MAX_CALLS the panel reads, in one read, for one that tells whether the last row's run
+     * goes on: calls without a valid date or an item about the entry tell nothing, and reading on past them
+     * would scan the log again for each.
+     */
+    private const LOOKAHEAD = 5;
+
     public function __construct(
         private readonly CallRepository $repository,
         private readonly CallFormatter $formatter,
@@ -86,8 +93,8 @@ class EntrySidebar
 
     /**
      * The latest events, newest first, with consecutive identical events merged into one row: at most LIMIT rows,
-     * each shown with the time of its latest event. Past MAX_CALLS calls, the next call with a valid date tells
-     * whether the last row's run goes on.
+     * each shown with the time of its latest event. Past MAX_CALLS calls, the first usable call of the next
+     * LOOKAHEAD tells whether the last row's run goes on.
      *
      * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int, isCapped: bool}>
      */
@@ -96,22 +103,13 @@ class EntrySidebar
         $rows = [];
         $beforeId = null;
         $read = 0;
-        do {
-            // One call past the cap tells whether more exist, so a log of exactly MAX_CALLS calls counts in full.
-            $limit = min(self::PAGE_SIZE, self::MAX_CALLS + 1 - $read);
+        while ($read < self::MAX_CALLS) {
+            $limit = min(self::PAGE_SIZE, self::MAX_CALLS - $read);
             $calls = $this->repository->forElement($canonicalId, $limit, $beforeId);
             foreach ($calls as $call) {
                 $beforeId = (int)$call['id'];
-                $date = DateTimeHelper::toDateTime($call['dateCreated']);
-                if ($read === self::MAX_CALLS) {
-                    $item = $call['elements'][0] ?? null;
-                    if ($date === false || $item === null) {
-                        continue;
-                    }
-
-                    return $this->withoutCutOffRun($rows, $this->mergeKey($date, $call, $item));
-                }
                 $read++;
+                $date = DateTimeHelper::toDateTime($call['dateCreated']);
                 if ($date === false) {
                     continue;
                 }
@@ -130,7 +128,19 @@ class EntrySidebar
                     $rows[] = ['key' => $key, 'call' => $call, 'item' => $item, 'date' => $date, 'count' => 1, 'isCapped' => false];
                 }
             }
-        } while (count($calls) === $limit);
+            if (count($calls) < $limit) {
+                return $rows;
+            }
+        }
+
+        // Without a usable call among them, the last row's count is taken as complete.
+        foreach ($this->repository->forElement($canonicalId, self::LOOKAHEAD, $beforeId) as $call) {
+            $date = DateTimeHelper::toDateTime($call['dateCreated']);
+            $item = $call['elements'][0] ?? null;
+            if ($date !== false && $item !== null) {
+                return $this->withoutCutOffRun($rows, $this->mergeKey($date, $call, $item));
+            }
+        }
 
         return $rows;
     }

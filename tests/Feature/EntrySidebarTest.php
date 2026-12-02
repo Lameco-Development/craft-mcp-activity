@@ -857,6 +857,50 @@ it('leaves out a run the 100-call cap cuts off after complete rows', function() 
     ]);
 });
 
+it('looks at most 5 calls past the 100-call cap for one that continues the last run', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    // Oldest first: a call continuing the run, 12 unusable calls, then a run of 100 calls.
+    entrySidebarCall('2026-11-28 06:00', ['elements' => [entrySidebarItem($entry)]]);
+    for ($i = 0; $i < 12; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 07:%02d', $i), ['userLabel' => 'unusable', 'elements' => [entrySidebarItem($entry)]]);
+    }
+    for ($i = 0; $i < 100; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), ['elements' => [entrySidebarItem($entry)]]);
+    }
+    // The unusable calls come back without an item about the entry, and every read is counted.
+    $repository = new class() extends CallRepository {
+        public int $reads = 0;
+
+        public function forElement(int $canonicalId, int $limit = 25, ?int $beforeId = null): array
+        {
+            $this->reads++;
+
+            return array_map(
+                fn(array $call) => $call['userLabel'] === 'unusable' ? [...$call, 'elements' => []] : $call,
+                parent::forElement($canonicalId, $limit, $beforeId),
+            );
+        }
+    };
+    Craft::$container->set(CallRepository::class, $repository);
+
+    entrySidebarCase()->actingAs($user);
+    try {
+        $panel = entrySidebarPanel($entry);
+    } finally {
+        Craft::$container->clear(CallRepository::class);
+    }
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(
+        fn(DOMElement $node) => entrySidebarText($node),
+        entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]'),
+    );
+    expect($rows)->toBe(["editor saved\u{00A0}(100×)"])
+        ->and($repository->reads)->toBeLessThanOrEqual(5);
+});
+
 it('hides the panel while Craft\'s MCP server is off', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
