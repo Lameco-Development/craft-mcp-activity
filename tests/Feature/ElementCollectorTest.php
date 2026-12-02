@@ -3,6 +3,7 @@
 use craft\db\Table;
 use craft\elements\Entry;
 use craft\enums\PropagationMethod;
+use craft\events\ElementEvent;
 use craft\fieldlayoutelements\CustomField;
 use craft\fields\Matrix;
 use craft\helpers\Db;
@@ -14,6 +15,7 @@ use craft\models\Section;
 use craft\models\Section_SiteSettings;
 use craft\models\Site;
 use craft\services\Drafts;
+use craft\services\Elements;
 use lameco\mcpactivity\log\ElementCollector;
 
 /**
@@ -419,4 +421,68 @@ it('does not mark a later note after an apply that failed', function() {
     $collector->stop();
 
     expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});
+
+it('does not mark the same draft updating its canonical entry after an apply that failed', function() {
+    ['section' => $section] = elementCollectorContent();
+    $entry = elementCollectorEntry($section);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, 1);
+    $draft->title = 'Changed in draft';
+    Craft::$app->getElements()->saveElement($draft);
+    elementCollectorAgeRevisions($entry);
+    $collector = new ElementCollector();
+    $fail = function() {
+        throw new RuntimeException('Apply refused');
+    };
+
+    $collector->start('Claude');
+    Craft::$app->getDrafts()->on(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+    try {
+        expect(fn() => Craft::$app->getDrafts()->applyDraft($draft))->toThrow(RuntimeException::class, 'Apply refused');
+    } finally {
+        Craft::$app->getDrafts()->off(Drafts::EVENT_BEFORE_APPLY_DRAFT, $fail);
+    }
+    // Saves the canonical entry as a duplicate of the same draft object, as the apply would have.
+    Craft::$app->getElements()->updateCanonicalElement($draft, ['revisionNotes' => 'Applied “Draft 1”']);
+    $collector->stop();
+
+    expect(elementCollectorRefetch($entry)->getCurrentRevision()->revisionNotes)->toBe('Applied “Draft 1”');
+});
+
+it('marks the notes of a draft applied while applying another', function() {
+    ['section' => $section] = elementCollectorContent();
+    $outerEntry = elementCollectorEntry($section, 'Outer');
+    $innerEntry = elementCollectorEntry($section, 'Inner');
+    $outerDraft = Craft::$app->getDrafts()->createDraft($outerEntry, 1);
+    $outerDraft->title = 'Outer changed';
+    Craft::$app->getElements()->saveElement($outerDraft);
+    $innerDraft = Craft::$app->getDrafts()->createDraft($innerEntry, 1);
+    $innerDraft->title = 'Inner changed';
+    Craft::$app->getElements()->saveElement($innerDraft);
+    elementCollectorAgeRevisions($outerEntry);
+    elementCollectorAgeRevisions($innerEntry);
+    $collector = new ElementCollector();
+    $applied = false;
+    // A save hook that applies another entry's draft before the outer revision is created.
+    $applyInner = function(ElementEvent $event) use ($outerDraft, $innerDraft, &$applied) {
+        if (!$applied && $event->element->duplicateOf === $outerDraft) {
+            $applied = true;
+            Craft::$app->getDrafts()->applyDraft($innerDraft);
+        }
+    };
+
+    $collector->start('Claude');
+    Craft::$app->getElements()->on(Elements::EVENT_BEFORE_SAVE_ELEMENT, $applyInner);
+    try {
+        Craft::$app->getDrafts()->applyDraft($outerDraft);
+    } finally {
+        Craft::$app->getElements()->off(Elements::EVENT_BEFORE_SAVE_ELEMENT, $applyInner);
+    }
+    $collector->stop();
+
+    expect($applied)->toBeTrue()
+        ->and(elementCollectorRefetch($innerEntry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)')
+        ->and(elementCollectorRefetch($outerEntry)->getCurrentRevision()->revisionNotes)
+        ->toBe('Applied “Draft 1” · Via MCP (Claude)');
 });
