@@ -58,7 +58,7 @@ final class ActivityFilter extends ActionFilter
             $this->start();
         } catch (\Throwable $e) {
             $this->logging = false;
-            Craft::error('Starting the MCP activity log failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Starting the MCP activity log failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             $this->stopCollecting();
         }
 
@@ -75,7 +75,7 @@ final class ActivityFilter extends ActionFilter
         try {
             $this->log($result);
         } catch (\Throwable $e) {
-            Craft::error('Logging an MCP request failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Logging an MCP request failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
         $this->stopCollecting();
 
@@ -143,7 +143,7 @@ final class ActivityFilter extends ActionFilter
                 $this->log(null);
             }
         } catch (\Throwable $e) {
-            Craft::error('Logging a failed MCP request failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Logging a failed MCP request failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
         $this->stopCollecting();
     }
@@ -159,7 +159,7 @@ final class ActivityFilter extends ActionFilter
             try {
                 Craft::$app->getErrorHandler()->off(ErrorHandler::EVENT_BEFORE_HANDLE_EXCEPTION, $this->exceptionHandler);
             } catch (\Throwable $e) {
-                Craft::error('Detaching the MCP activity error listener failed: ' . $e->getMessage(), 'mcp-activity');
+                Craft::error('Detaching the MCP activity error listener failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             }
             $this->exceptionHandler = null;
         }
@@ -170,7 +170,7 @@ final class ActivityFilter extends ActionFilter
             $this->collector = null;
             return $elements;
         } catch (\Throwable $e) {
-            Craft::error('Stopping the MCP element collector failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Stopping the MCP element collector failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             return [];
         }
     }
@@ -184,7 +184,7 @@ final class ActivityFilter extends ActionFilter
             return Craft::$container->get(ClientResolver::class)
                 ->resolve(new ServerRequest('POST', '/', $authorization === '' ? [] : ['Authorization' => $authorization]));
         } catch (\Throwable $e) {
-            Craft::error('Resolving the MCP client failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Resolving the MCP client failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             return null;
         }
     }
@@ -266,7 +266,7 @@ final class ActivityFilter extends ActionFilter
                     'durationMs' => $durationMs,
                 ]);
             } catch (\Throwable $e) {
-                Craft::error('Logging an MCP call failed: ' . $e->getMessage(), 'mcp-activity');
+                Craft::error('Logging an MCP call failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             }
         }
     }
@@ -320,7 +320,7 @@ final class ActivityFilter extends ActionFilter
             );
         } catch (\Throwable $e) {
             // Unknown tools count as writes, so a failed lookup logs more, never less.
-            Craft::error('Discovering read-only MCP tools failed: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Discovering read-only MCP tools failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             $this->readOnlyTools = [];
         }
 

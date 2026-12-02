@@ -43,7 +43,7 @@ class Plugin extends BasePlugin
             try {
                 Craft::$container->get(CallRepository::class)->prune($this->getSettings()->retentionDays);
             } catch (\Throwable $e) {
-                Craft::error('Pruning MCP activity failed: ' . $e->getMessage(), 'mcp-activity');
+                Craft::error('Pruning MCP activity failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             }
         });
 
@@ -62,7 +62,7 @@ class Plugin extends BasePlugin
                     $event->html .= Craft::$container->get(EntrySidebar::class)->html($entry);
                 }
             } catch (\Throwable $e) {
-                Craft::error('Rendering the MCP activity sidebar failed: ' . $e->getMessage(), 'mcp-activity');
+                Craft::error('Rendering the MCP activity sidebar failed: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
             }
         });
     }

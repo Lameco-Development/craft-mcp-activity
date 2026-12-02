@@ -131,7 +131,7 @@ final class ElementCollector
                 $event->revisionNotes .= ' · ' . $this->revisionNote;
             }
         } catch (\Throwable $e) {
-            Craft::error('Could not note a revision: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not note a revision: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
@@ -160,7 +160,7 @@ final class ElementCollector
 
             $this->record($element, self::ACTION_SAVED);
         } catch (\Throwable $e) {
-            Craft::error('Could not collect a saved element: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not collect a saved element: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
@@ -178,7 +178,7 @@ final class ElementCollector
                 $this->applyDeletionIds[(int)$element->id] = true;
             }
         } catch (\Throwable $e) {
-            Craft::error('Could not check a deleted element: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not check a deleted element: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
@@ -195,7 +195,7 @@ final class ElementCollector
 
             $this->record($element, self::ACTION_DELETED);
         } catch (\Throwable $e) {
-            Craft::error('Could not collect a deleted element: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not collect a deleted element: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
@@ -211,7 +211,7 @@ final class ElementCollector
 
             $this->record($event->element, self::ACTION_RESTORED);
         } catch (\Throwable $e) {
-            Craft::error('Could not collect a restored element: ' . $e->getMessage(), 'mcp-activity');
+            Craft::error('Could not collect a restored element: ' . get_class($e) . ': ' . $e->getMessage(), 'mcp-activity');
         }
     }
 
