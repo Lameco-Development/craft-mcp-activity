@@ -24,11 +24,12 @@ pest()->extend(TestCase::class)->use(RefreshesDatabase::class)
         // A test database that installed the plugin before its latest migrations gets them now.
         $plugin = Craft::$app->getPlugins()->getPlugin('mcp-activity');
         $plugin->getMigrator()->up();
-        // The plugin is still unreleased, so its schema lives in Install alone; a test database
-        // that installed the plugin before that schema existed gets it here.
-        if (!Craft::$app->getDb()->tableExists(lameco\mcpactivity\log\CallRepository::TABLE)) {
-            (new lameco\mcpactivity\migrations\Install())->safeUp();
-        }
+        // The plugin is still unreleased, so its schema lives in Install alone and changes without a
+        // migration. The test database holds no calls between runs (every test rolls back), so its
+        // table is rebuilt from Install for every run.
+        $install = new lameco\mcpactivity\migrations\Install();
+        $install->safeDown();
+        $install->safeUp();
         if (Craft::$app->getPlugins()->getStoredPluginInfo($plugin->id)['schemaVersion'] !== $plugin->schemaVersion) {
             Craft::$app->getPlugins()->updatePluginVersionInfo($plugin);
         }

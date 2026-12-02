@@ -39,6 +39,8 @@ class Install extends Migration
         $this->createIndex(null, CallRepository::TABLE, ['oauthClientId']);
         $this->createIndex(null, CallRepository::TABLE, ['capability']);
         $this->createIndex(null, CallRepository::TABLE, ['requestUid']);
+        // The app name fallback looks up the session's initialize call by session and user.
+        $this->createIndex(null, CallRepository::TABLE, ['sessionId', 'userId']);
         $this->addForeignKey(null, CallRepository::TABLE, ['userId'], Table::USERS, ['id'], 'SET NULL');
 
         return true;
