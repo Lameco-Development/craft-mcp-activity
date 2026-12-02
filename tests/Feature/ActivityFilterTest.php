@@ -4,25 +4,38 @@ use craft\controllers\McpController;
 use craft\db\Query;
 use craft\db\Table;
 use craft\elements\User;
+use craft\events\ExceptionEvent;
 use craft\helpers\Json;
+use craft\web\ErrorHandler;
 use craft\web\Response;
 use lameco\mcpactivity\log\ActivityFilter;
 use lameco\mcpactivity\log\ArgumentSummary;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\log\ClientResolver;
+use lameco\mcpactivity\log\ElementCollector;
 use lameco\mcpactivity\Plugin;
 use lameco\mcpactivity\tests\Support\Mcp;
 use markhuot\craftpest\factories\User as UserFactory;
 use Psr\Http\Message\ServerRequestInterface;
 use yii\base\Action;
+use yii\web\ForbiddenHttpException;
+use yii\web\UnauthorizedHttpException;
+
+$originalRequestMethod = $_SERVER['REQUEST_METHOD'] ?? null;
 
 beforeEach(function() {
     Mcp::generateKeys();
 });
 
-afterEach(function() {
+afterEach(function() use ($originalRequestMethod) {
+    if ($originalRequestMethod === null) {
+        unset($_SERVER['REQUEST_METHOD']);
+    } else {
+        $_SERVER['REQUEST_METHOD'] = $originalRequestMethod;
+    }
     Craft::$container->clear(CallRepository::class);
     Craft::$container->clear(ClientResolver::class);
+    Craft::$container->clear(ElementCollector::class);
     Craft::$app->get('mcp')->tokenScopes = null;
     Craft::$app->getUser()->setIdentity(null);
     $request = Craft::$app->getRequest();
@@ -36,8 +49,9 @@ afterEach(function() {
  *
  * @param array<string, string> $headers
  */
-function mcpRequest(mixed $body, array $headers = []): void
+function mcpRequest(mixed $body, array $headers = [], string $method = 'POST'): void
 {
+    $_SERVER['REQUEST_METHOD'] = $method;
     $request = Craft::$app->getRequest();
     $request->setRawBody(is_string($body) ? $body : Json::encode($body));
     foreach (['Authorization', 'Mcp-Session-Id'] as $name) {
@@ -69,6 +83,14 @@ function mcpResponse(mixed $body, array $headers = []): Response
 function mcpAction(): Action
 {
     return new Action('authenticated', new McpController('mcp', Craft::$app));
+}
+
+/**
+ * Hands an exception that escaped the request to Craft's error handler, as Yii does for an uncaught one.
+ */
+function failRequest(Throwable $exception): void
+{
+    Craft::$app->getErrorHandler()->trigger(ErrorHandler::EVENT_BEFORE_HANDLE_EXCEPTION, new ExceptionEvent(['exception' => $exception]));
 }
 
 /**
@@ -164,17 +186,18 @@ it('gives all rows of one request the same requestUid and shares elements in a b
 
 it('fills clientInfo from the session initialize row', function() {
     Craft::$app->getUser()->setIdentity(Mcp::admin());
-    $exchange = function(array $request, array $response, string $sessionId, array $requestHeaders = []) {
+    // Only initialize gets the session ID in its response; later calls carry it in their request.
+    $exchange = function(array $request, array $response, array $requestHeaders = [], array $responseHeaders = []) {
         mcpRequest($request, $requestHeaders);
         $filter = new ActivityFilter();
         $filter->beforeAction(mcpAction());
-        $filter->afterAction(mcpAction(), mcpResponse($response, ['Mcp-Session-Id' => $sessionId]));
+        $filter->afterAction(mcpAction(), mcpResponse($response, $responseHeaders));
     };
 
-    $exchange(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'claude-ai', 'version' => '1.2']]), rpcResult(1), 'session-a');
-    $exchange(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'cursor', 'version' => '0.9']]), rpcResult(1), 'session-b');
-    $exchange(rpcRequest(2, 'tools/call', ['name' => 'drafts_create']), rpcResult(2), 'session-a', ['Mcp-Session-Id' => 'session-a']);
-    $exchange(rpcRequest(3, 'tools/call', ['name' => 'drafts_create']), rpcResult(3), 'session-c', ['Mcp-Session-Id' => 'session-c']);
+    $exchange(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'claude-ai', 'version' => '1.2']]), rpcResult(1), responseHeaders: ['Mcp-Session-Id' => 'session-a']);
+    $exchange(rpcRequest(1, 'initialize', ['clientInfo' => ['name' => 'cursor', 'version' => '0.9']]), rpcResult(1), responseHeaders: ['Mcp-Session-Id' => 'session-b']);
+    $exchange(rpcRequest(2, 'tools/call', ['name' => 'drafts_create']), rpcResult(2), ['Mcp-Session-Id' => 'session-a']);
+    $exchange(rpcRequest(3, 'tools/call', ['name' => 'drafts_create']), rpcResult(3), ['Mcp-Session-Id' => 'session-c']);
 
     $rows = loggedRows();
     expect(array_map(fn(array $row) => [$row['method'], $row['sessionId'], $row['clientInfoName'], $row['clientInfoVersion']], $rows))->toBe([
@@ -238,19 +261,24 @@ it('skips read-only tools when logReads is off but keeps writes, errors and init
 });
 
 it('returns the response unchanged when writing the row fails', function() {
-    Craft::$container->set(CallRepository::class, fn() => new class() extends CallRepository {
+    $repository = new class() extends CallRepository {
+        public bool $saveCalled = false;
+
         public function save(array $row): void
         {
+            $this->saveCalled = true;
             throw new RuntimeException('The database is gone.');
         }
-    });
+    };
+    Craft::$container->set(CallRepository::class, fn() => $repository);
     Craft::$app->getUser()->setIdentity(Mcp::admin());
     mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
     $filter = new ActivityFilter();
     $filter->beforeAction(mcpAction());
     $response = mcpResponse(rpcResult(1));
 
-    expect($filter->afterAction(mcpAction(), $response))->toBe($response);
+    expect($filter->afterAction(mcpAction(), $response))->toBe($response)
+        ->and($repository->saveCalled)->toBeTrue();
 });
 
 it('logs the call without an app when the app cannot be resolved', function() {
@@ -269,4 +297,126 @@ it('logs the call without an app when the app cannot be resolved', function() {
 
     expect(loggedRows())->toHaveCount(1)
         ->and(loggedRows()[0])->toMatchArray(['oauthClientId' => null, 'clientLabel' => null, 'capability' => 'drafts_create']);
+});
+
+it('logs nothing for a request other than a POST', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']), method: 'OPTIONS');
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(''));
+
+    expect(loggedRows())->toBe([]);
+});
+
+it('writes a protocolError row for each logged call once when the action throws', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest([
+        rpcRequest(1, 'tools/call', ['name' => 'drafts_create']),
+        ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping'],
+        rpcRequest(3, 'prompts/get', ['name' => 'audit']),
+    ], ['Mcp-Session-Id' => 'session-a']);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $saved = UserFactory::factory()->create();
+
+    failRequest(new RuntimeException('The server broke.'));
+    failRequest(new RuntimeException('Rendering the error broke too.'));
+
+    $rows = loggedRows();
+    expect(array_map(fn(array $row) => [$row['method'], $row['capability'], $row['outcome'], $row['errorMessage'], $row['sessionId']], $rows))->toBe([
+        ['tools/call', 'drafts_create', 'protocolError', 'No readable response', 'session-a'],
+        ['prompts/get', 'audit', 'protocolError', 'No readable response', 'session-a'],
+    ])
+        ->and(array_column($rows[0]['elements'], 'elementId'))->toBe([$saved->id])
+        ->and($rows[0]['durationMs'])->not->toBeNull();
+});
+
+it('logs nothing when Craft refuses the request', function(Throwable $refusal) {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+
+    failRequest($refusal);
+
+    expect(loggedRows())->toBe([]);
+})->with([
+    'forbidden' => fn() => new ForbiddenHttpException(),
+    'unauthorized' => fn() => new UnauthorizedHttpException(),
+]);
+
+it('stores a resource URI and URIs in its error without credentials, query or fragment', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    $uri = 'https://user:pw@example.test:8443/a?token=x#f';
+    mcpRequest(rpcRequest(1, 'resources/read', ['uri' => $uri]));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse([
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'error' => ['code' => -32602, 'message' => "Resource \"$uri\" not found; see craft://help?key=secret."],
+    ]));
+
+    expect(loggedRows()[0])->toMatchArray([
+        'capability' => 'https://example.test/a',
+        'errorMessage' => 'Resource "https://example.test/a" not found; see craft://help',
+    ]);
+});
+
+it('keeps the response and logs nothing when the element collector cannot start', function() {
+    $collector = new ElementCollector();
+    Craft::$container->set(ElementCollector::class, fn() => $collector);
+    $revisions = Craft::$app->getRevisions();
+    Craft::$app->set('revisions', fn() => throw new RuntimeException('No revisions service.'));
+
+    try {
+        Craft::$app->getUser()->setIdentity(Mcp::admin());
+        mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
+        $filter = new ActivityFilter();
+        $response = mcpResponse(rpcResult(1));
+
+        expect($filter->beforeAction(mcpAction()))->toBeTrue()
+            ->and($filter->afterAction(mcpAction(), $response))->toBe($response)
+            ->and(loggedRows())->toBe([]);
+    } finally {
+        Craft::$app->set('revisions', $revisions);
+        $collector->stop();
+    }
+});
+
+it('still logs a failed request when stopping the element collector fails', function() {
+    $collector = new ElementCollector();
+    Craft::$container->set(ElementCollector::class, fn() => $collector);
+    $revisions = Craft::$app->getRevisions();
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    Craft::$app->set('revisions', fn() => throw new RuntimeException('No revisions service.'));
+
+    try {
+        failRequest(new RuntimeException('The server broke.'));
+    } finally {
+        Craft::$app->set('revisions', $revisions);
+        $collector->stop();
+    }
+
+    expect(array_map(fn(array $row) => [$row['outcome'], $row['elements']], loggedRows()))->toBe([
+        ['protocolError', []],
+    ]);
+});
+
+it('keeps only the scheme of a URI the error length cap cut off', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'resources/read', ['uri' => 'craft://x']));
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse([
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'error' => ['code' => -32603, 'message' => str_repeat('a', 480) . ' https://user:secretpassword@example.test/a'],
+    ]));
+
+    expect(loggedRows()[0]['errorMessage'])->toBe(str_repeat('a', 480) . ' https://');
 });

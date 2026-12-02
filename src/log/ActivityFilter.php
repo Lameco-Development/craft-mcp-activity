@@ -4,27 +4,39 @@ namespace lameco\mcpactivity\log;
 
 use Craft;
 use craft\elements\User;
+use craft\events\ExceptionEvent;
 use craft\helpers\StringHelper;
 use craft\mcp\CapabilityDiscovery;
 use craft\mcp\ServerFactory;
+use craft\web\ErrorHandler;
 use GuzzleHttp\Psr7\ServerRequest;
 use lameco\mcpactivity\Plugin;
 use Mcp\Capability\Registry\ToolReference;
 use yii\base\ActionFilter;
+use yii\web\HttpException;
 use yii\web\Response;
 
 /**
  * Logs the calls of one request to Craft's authenticated MCP server.
  *
  * Craft runs this filter before its own access checks, so a refused request never reaches
- * afterAction() and writes no row. Logging never fails the MCP request: every failure is
- * reported to Craft's log and the response goes out unchanged.
+ * afterAction() and writes no row. A request whose action throws is logged from Craft's error
+ * handler instead. Logging never fails the MCP request: every failure is reported to Craft's log
+ * and the response goes out unchanged.
  */
 final class ActivityFilter extends ActionFilter
 {
     private const MAX_STRING_LENGTH = 255;
 
+    /**
+     * Mirrors ExchangeParser's cap, which an error message has already been cut to.
+     */
+    private const MAX_ERROR_LENGTH = 500;
+
+    private const URI_IN_TEXT = '~[A-Za-z][A-Za-z0-9+.-]*://[^\s"\'<>`]*~';
+
     private bool $logging = false;
+    private ?\Closure $exceptionHandler = null;
     private float $startedAt = 0.0;
     private string $requestBody = '';
     private ?ElementCollector $collector = null;
@@ -44,9 +56,9 @@ final class ActivityFilter extends ActionFilter
         try {
             $this->start();
         } catch (\Throwable $e) {
-            $this->collector?->stop();
             $this->logging = false;
             Craft::error('Starting the MCP activity log failed: ' . $e->getMessage(), 'mcp-activity');
+            $this->stopCollecting();
         }
 
         return true;
@@ -64,6 +76,7 @@ final class ActivityFilter extends ActionFilter
         } catch (\Throwable $e) {
             Craft::error('Logging an MCP request failed: ' . $e->getMessage(), 'mcp-activity');
         }
+        $this->stopCollecting();
 
         return $result;
     }
@@ -72,6 +85,11 @@ final class ActivityFilter extends ActionFilter
     {
         $this->startedAt = microtime(true);
         $request = Craft::$app->getRequest();
+        // Only a POST carries calls the server runs. Craft answers an OPTIONS preflight without
+        // credentials (McpController::beforeAction()) and the SDK never reads its body.
+        if (!$request->getIsPost()) {
+            return;
+        }
         $this->requestBody = $request->getRawBody();
 
         // Without a response every logged request still yields a call, so this tells whether the
@@ -86,9 +104,59 @@ final class ActivityFilter extends ActionFilter
         $this->logging = true;
         $collector->start($this->client['label'] ?? null);
 
-        // A request refused by Craft's access checks or failing in its action never reaches
-        // afterAction(); stopping detaches the collector's listeners without writing a row.
-        register_shutdown_function(static fn() => $collector->stop());
+        // Yii calls afterAction() only when the action returns, so a refused or failing request
+        // reaches Craft's error handler instead.
+        $this->exceptionHandler = fn(ExceptionEvent $event) => $this->handleException($event);
+        Craft::$app->getErrorHandler()->on(ErrorHandler::EVENT_BEFORE_HANDLE_EXCEPTION, $this->exceptionHandler);
+
+        // Whatever else ends the request (a redirect to log in, a fatal error) only detaches the listeners.
+        register_shutdown_function(fn() => $this->stopCollecting());
+    }
+
+    private function handleException(ExceptionEvent $event): void
+    {
+        if (!$this->logging) {
+            return;
+        }
+        $this->logging = false;
+
+        try {
+            // On this POST route an HttpException comes from Craft's access checks or another filter,
+            // before the action ran (web/Controller.php _enforceAllowAnonymous()): McpController::handle()
+            // throws none for a POST and the SDK turns a failing handler into a JSON-RPC error.
+            if (!$event->exception instanceof HttpException) {
+                $this->log(null);
+            }
+        } catch (\Throwable $e) {
+            Craft::error('Logging a failed MCP request failed: ' . $e->getMessage(), 'mcp-activity');
+        }
+        $this->stopCollecting();
+    }
+
+    /**
+     * Detaches everything start() attached, also after it stopped halfway, without ever throwing.
+     *
+     * @return list<array<string, mixed>> the elements collected so far
+     */
+    private function stopCollecting(): array
+    {
+        if ($this->exceptionHandler !== null) {
+            try {
+                Craft::$app->getErrorHandler()->off(ErrorHandler::EVENT_BEFORE_HANDLE_EXCEPTION, $this->exceptionHandler);
+            } catch (\Throwable $e) {
+                Craft::error('Detaching the MCP activity error listener failed: ' . $e->getMessage(), 'mcp-activity');
+            }
+            $this->exceptionHandler = null;
+        }
+
+        $collector = $this->collector;
+        $this->collector = null;
+        try {
+            return $collector?->stop() ?? [];
+        } catch (\Throwable $e) {
+            Craft::error('Stopping the MCP element collector failed: ' . $e->getMessage(), 'mcp-activity');
+            return [];
+        }
     }
 
     /**
@@ -107,7 +175,7 @@ final class ActivityFilter extends ActionFilter
 
     private function log(mixed $result): void
     {
-        $elements = $this->collector?->stop() ?? [];
+        $elements = $this->stopCollecting();
         $durationMs = (int)round((microtime(true) - $this->startedAt) * 1000);
 
         $responseBody = '';
@@ -119,7 +187,8 @@ final class ActivityFilter extends ActionFilter
             // initialize gets its session ID only in the response.
             $sessionId = $result->getHeaders()->get('Mcp-Session-Id') ?? $sessionId;
         }
-        $sessionId = is_string($sessionId) && $sessionId !== '' ? $sessionId : null;
+        // Stored and looked up cut the same way, so a long ID still finds its own initialize.
+        $sessionId = is_string($sessionId) && $sessionId !== '' ? $this->limit($sessionId) : null;
 
         $calls = Craft::$container->get(ExchangeParser::class)
             ->parse($this->requestBody, $responseBody, is_string($contentType) ? $contentType : null);
@@ -157,11 +226,13 @@ final class ActivityFilter extends ActionFilter
                     'clientLabel' => $this->limit($this->client['label'] ?? null),
                     'clientInfoName' => $this->limit($clientInfo['name'] ?? null),
                     'clientInfoVersion' => $this->limit($clientInfo['version'] ?? null),
-                    'sessionId' => $this->limit($sessionId),
+                    'sessionId' => $sessionId,
                     'method' => $call->method,
-                    'capability' => $this->limit($call->capability),
+                    'capability' => $this->limit($call->method === 'resources/read' && $call->capability !== null
+                        ? $this->withoutSensitiveUriParts($call->capability)
+                        : $call->capability),
                     'outcome' => $call->outcome,
-                    'errorMessage' => $call->errorMessage,
+                    'errorMessage' => $this->errorMessage($call->errorMessage),
                     'arguments' => $summary->summarize($call->arguments),
                     'argumentsHash' => $summary->hash($call->arguments),
                     // A batch's elements and duration belong to the whole HTTP request; the
@@ -202,7 +273,7 @@ final class ActivityFilter extends ActionFilter
 
     /**
      * Discovers the tools the way the authenticated server did for this request, with its user and token scopes,
-     * so a tool counts as read-only exactly when Craft required only the read scope for it.
+     * so a tool counts as read-only exactly when its `readOnlyHint` is true, as Craft's scope check reads it.
      *
      * @return array<string, bool>
      */
@@ -229,6 +300,53 @@ final class ActivityFilter extends ActionFilter
         }
 
         return $this->readOnlyTools;
+    }
+
+    /**
+     * The SDK can echo a requested URI in its error, so every URI in it loses what may be secret.
+     */
+    private function errorMessage(?string $message): ?string
+    {
+        if ($message === null) {
+            return null;
+        }
+
+        $truncated = mb_strlen($message) >= self::MAX_ERROR_LENGTH;
+        return (string)preg_replace_callback(self::URI_IN_TEXT, function(array $match) use ($message, $truncated) {
+            [$uri, $offset] = $match[0];
+            // A URI cut off by the length cap may end inside its credentials, which cannot be told
+            // from a host, so only its scheme is kept.
+            if ($truncated && $offset + strlen($uri) === strlen($message)) {
+                return substr($uri, 0, (int)strpos($uri, '://') + 3);
+            }
+
+            return $this->withoutSensitiveUriParts($uri);
+        }, $message, flags: PREG_OFFSET_CAPTURE);
+    }
+
+    /**
+     * Keeps a URI's scheme, host and path: userinfo, port, query and fragment can hold credentials or private data.
+     */
+    private function withoutSensitiveUriParts(string $uri): string
+    {
+        $uri = (string)preg_replace('~[?#].*~s', '', $uri);
+        $schemeEnd = strpos($uri, '://');
+        if ($schemeEnd === false) {
+            return $uri;
+        }
+
+        $rest = substr($uri, $schemeEnd + 3);
+        // An unencoded slash in a password would end the authority early, so everything up to
+        // the last @ goes; a path that holds an @ loses a little more than it has to.
+        $at = strrpos($rest, '@');
+        if ($at !== false) {
+            $rest = substr($rest, $at + 1);
+        }
+        $slash = strpos($rest, '/');
+        $host = $slash === false ? $rest : substr($rest, 0, $slash);
+        $path = $slash === false ? '' : substr($rest, $slash);
+
+        return substr($uri, 0, $schemeEnd + 3) . preg_replace('~:\d*\z~', '', $host) . $path;
     }
 
     private function limit(mixed $value): ?string
