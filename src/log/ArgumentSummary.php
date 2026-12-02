@@ -11,6 +11,8 @@ use Craft;
 final class ArgumentSummary
 {
     private const MAX_BYTES = 8192;
+    // Craft's own marker repeats one bullet per byte, which reveals the secret's length.
+    private const REDACTED = '••••••••';
     private const IDENTIFIER_KEYS = ['id', 'uid', 'handle', 'type', 'elementType', 'operation', 'mode', 'status', 'siteId'];
     private const IDENTIFIER_SUFFIXES = ['Id', 'Ids', 'Uid', 'Handle'];
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
@@ -23,7 +25,7 @@ final class ArgumentSummary
     {
         $summary = [];
         foreach ($arguments as $key => $value) {
-            $summary[$key] = $this->summarizeValue($key, $value, false, null);
+            $summary[$key] = $this->summarizeValue($key, $value, false);
         }
 
         if ($this->fits($summary)) {
@@ -49,29 +51,23 @@ final class ArgumentSummary
     }
 
     /**
-     * List items have no key of their own, so they are judged by their parent's key; once a key
-     * is sensitive, everything below it is redacted.
+     * Sensitivity is Craft's decision by key; a sensitive value is replaced whole, whatever its
+     * type, so neither a length nor a list size survives.
      */
-    private function summarizeValue(int|string $key, mixed $value, bool $parentIsIdentifier, ?string $sensitiveKey): mixed
+    private function summarizeValue(int|string $key, mixed $value, bool $parentIsIdentifier): mixed
     {
-        $security = Craft::$app->getSecurity();
-        if ($sensitiveKey === null && is_string($key) && $security->isSensitive($key)) {
-            $sensitiveKey = $key;
+        if (is_string($key) && Craft::$app->getSecurity()->isSensitive($key)) {
+            return self::REDACTED;
         }
         $isIdentifier = is_string($key) ? $this->isIdentifierKey($key) : $parentIsIdentifier;
 
         if (is_array($value)) {
             $summary = [];
             foreach ($value as $childKey => $child) {
-                $summary[$childKey] = $this->summarizeValue($childKey, $child, $isIdentifier, $sensitiveKey);
+                $summary[$childKey] = $this->summarizeValue($childKey, $child, $isIdentifier);
             }
 
             return $summary;
-        }
-
-        if ($sensitiveKey !== null && (is_string($value) || is_int($value) || is_float($value))) {
-            // Craft redacts only strings; a numeric secret is redacted as its string form.
-            return $security->redactIfSensitive($sensitiveKey, (string)$value);
         }
 
         if (is_string($value)) {

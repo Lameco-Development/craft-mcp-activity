@@ -26,28 +26,24 @@ it('measures length in characters, not bytes', function() {
         ->toBe(['title' => ['length' => 4]]);
 });
 
-it('redacts sensitive keys before anything else', function() {
-    $marker = Craft::$app->getSecurity()->redactIfSensitive('password', 'x');
+it('redacts every value under a sensitive key with one fixed marker', function() {
+    $marker = '••••••••';
 
     expect((new ArgumentSummary())->summarize([
         'password' => 'x',
-        'tokenId' => 'abc',
+        'tokenId' => 'a-much-longer-secret-value',
         'apiKey' => 12345,
+        'pw' => true,
         'secret' => ['first', 'second'],
         'nested' => ['accessToken' => 'secret-value', 'enabled' => true],
     ]))->toBe([
         'password' => $marker,
-        'tokenId' => Craft::$app->getSecurity()->redactIfSensitive('token', 'abc'),
-        'apiKey' => Craft::$app->getSecurity()->redactIfSensitive('key', '12345'),
-        'secret' => [
-            Craft::$app->getSecurity()->redactIfSensitive('secret', 'first'),
-            Craft::$app->getSecurity()->redactIfSensitive('secret', 'second'),
-        ],
-        'nested' => [
-            'accessToken' => Craft::$app->getSecurity()->redactIfSensitive('token', 'secret-value'),
-            'enabled' => true,
-        ],
-    ])->and($marker)->not->toBe('x');
+        'tokenId' => $marker,
+        'apiKey' => $marker,
+        'pw' => $marker,
+        'secret' => $marker,
+        'nested' => ['accessToken' => $marker, 'enabled' => true],
+    ]);
 });
 
 it('handles missing, list and deeply nested arguments within the size cap', function() {
