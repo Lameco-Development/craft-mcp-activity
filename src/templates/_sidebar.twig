@@ -1,9 +1,6 @@
 {# Craft's own headed sidebar blocks (Status, Sites): a fieldset with an h6 legend above a .meta card. #}
 <fieldset id="mcp-activity-sidebar">
-    <legend class="h6 flex flex-gap-xs">
-        <span class="cp-icon small" aria-hidden="true">{{ iconSvg('clock-rotate-left') }}</span>
-        {{ 'MCP activity'|t('mcp-activity') }}
-    </legend>
+    <legend class="h6">{{ 'MCP activity'|t('mcp-activity') }}</legend>
     {# The events sit directly in the card, not in Craft's .data rows: those put a label beside the value, which leaves a stacked event no room. px-m and py-m give the inset Craft's rows give their labels. #}
     <div class="meta px-m py-m">
         {% for day in days %}

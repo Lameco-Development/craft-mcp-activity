@@ -390,12 +390,8 @@ it('marks each event with a decorative icon for its action', function() {
             ->and(trim($children[1]->textContent))->not->toBe('');
     }
 
-    // The heading carries the clock (history) glyph.
-    $headingSvgs = entrySidebarNodes($panel, './legend//svg');
-    $clock = $pathData((string)Cp::iconSvg('clock-rotate-left'));
-    expect($clock)->not->toBe('')
-        ->and($headingSvgs)->toHaveCount(1)
-        ->and($pathData((string)$headingSvgs[0]->ownerDocument->saveHTML($headingSvgs[0])))->toBe($clock);
+    // The heading is plain text, like Craft's own "Status" heading.
+    expect(entrySidebarNodes($panel, './legend//svg'))->toBe([]);
 });
 
 it('shows the panel in Dutch to a Dutch control panel user', function() {
