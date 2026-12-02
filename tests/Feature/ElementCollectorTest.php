@@ -335,6 +335,7 @@ it('sets the revision note when it is empty', function(?string $label, string $n
 })->with([
     'with a client label' => ['Claude', 'Via MCP (Claude)'],
     'without a client label' => [null, 'Via MCP'],
+    'with an empty client label' => ['', 'Via MCP'],
 ]);
 
 it('keeps revision notes that were already set', function() {

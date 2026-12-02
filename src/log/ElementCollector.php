@@ -60,7 +60,8 @@ final class ElementCollector
         }
 
         $this->collecting = true;
-        $this->revisionNote = $noteLabel === null ? 'Via MCP' : sprintf('Via MCP (%s)', $noteLabel);
+        // A personal access token can have an empty name; empty parentheses would say nothing (R3).
+        $this->revisionNote = $noteLabel === null || $noteLabel === '' ? 'Via MCP' : sprintf('Via MCP (%s)', $noteLabel);
         $this->items = [];
         $this->revisionIds = [];
         $this->applyDeletionIds = [];
