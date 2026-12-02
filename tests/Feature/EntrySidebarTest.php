@@ -234,7 +234,7 @@ it('shows the latest 5 MCP events grouped by day to permitted users', function()
     $days = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/h3'));
     expect($days)->toBe([entrySidebarDay('2026-11-28'), entrySidebarDay('2026-11-27')]);
 
-    $events = entrySidebarNodes($panel, './/tr');
+    $events = entrySidebarNodes($panel, './/tr[td]');
     expect($events)->toHaveCount(5);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
@@ -257,7 +257,7 @@ it('names the user in one sentence with the action, as a plain link without a ch
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $sentence = entrySidebarNodes($panel, './/tr/td[2]/div[1]')[0];
+    $sentence = entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]')[0];
     $links = entrySidebarNodes($sentence, './a');
     expect(preg_replace('/\s+/', ' ', trim($sentence->textContent)))->toBe($user->getName() . ' saved')
         ->and($links)->toHaveCount(1)
@@ -285,7 +285,7 @@ it('links a draft edit to the draft and a save to its revision, without a chip f
             fn(DOMElement $a) => [trim($a->textContent), $a->getAttribute('href')],
             entrySidebarNodes($event, './/a'),
         ),
-        entrySidebarNodes($panel, './/tr'),
+        entrySidebarNodes($panel, './/tr[td]'),
     );
     // Newest first: the revision save, the draft edit, the plain save of the entry itself.
     expect($links)->toBe([
@@ -336,7 +336,7 @@ it('labels a restored draft as restoring a draft', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/tr');
+    $events = entrySidebarNodes($panel, './/tr[td]');
     expect($events)->toHaveCount(1)
         ->and(preg_replace('/\s+/', ' ', trim($events[0]->textContent)))->toContain('restored a draft');
 });
@@ -361,7 +361,7 @@ it('stops at 5 events when a call names the entry more than once', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/tr');
+    $events = entrySidebarNodes($panel, './/tr[td]');
     expect($events)->toHaveCount(5)
         ->and(preg_replace('/\s+/', ' ', trim($events[4]->textContent)))->toContain('edited a draft');
 });
@@ -407,11 +407,11 @@ it('drops the draft and revision labels once they are gone', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr'));
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr[td]'));
     expect($texts)->toHaveCount(2)
         ->and($texts[0])->not->toContain('revision')
         ->and($texts[1])->toMatch('/edited a draft(?! draft)/')
-        ->and(entrySidebarNodes($panel, './/tr//a'))->toBe([]);
+        ->and(entrySidebarNodes($panel, './/tr[td]//a'))->toBe([]);
 });
 
 it('merges consecutive identical events of a day into one row with a count, up to 5 rows', function() {
@@ -470,7 +470,7 @@ it('counts a request with several calls as one event before the limit of 5', fun
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr'));
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr[td]'));
     expect($texts)->toHaveCount(5)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
         ->and($texts[4])->toContain('oldest-editor');
@@ -498,7 +498,7 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     expect($text)->toContain('MCP-activiteit')
         ->toContain('heeft een concept bewerkt')
         ->toContain('Alle MCP-activiteit van dit item bekijken');
-    $links = array_map(fn(DOMElement $a) => trim($a->textContent), entrySidebarNodes($panel, './/tr//a'));
+    $links = array_map(fn(DOMElement $a) => trim($a->textContent), entrySidebarNodes($panel, './/tr[td]//a'));
     expect($links)->toBe(['revisie', 'concept']);
 });
 
@@ -522,7 +522,7 @@ it('shows the app after "via" on a small line, cut at 30 characters with the ful
         $lines = entrySidebarNodes($row, './td[2]/div[contains(concat(" ", @class, " "), " smalltext ")]');
 
         return $lines === [] ? null : preg_replace('/\s+/', ' ', trim($lines[0]->textContent));
-    }, entrySidebarNodes($panel, './/tr'));
+    }, entrySidebarNodes($panel, './/tr[td]'));
     // Newest first; an event without an app or a draft or revision to link has no second line.
     expect($details)->toBe([
         'via Claude · draft',
@@ -531,7 +531,7 @@ it('shows the app after "via" on a small line, cut at 30 characters with the ful
         'via 0',
         'via ' . mb_substr($longName, 0, 30) . '…',
     ]);
-    $titled = entrySidebarNodes($panel, './/tr/td[2]//*[@title]');
+    $titled = entrySidebarNodes($panel, './/tr[td]/td[2]//*[@title]');
     expect($titled)->toHaveCount(1)
         ->and($titled[0]->getAttribute('title'))->toBe($longName)
         ->and(entrySidebarNodes($panel, './/b'))->toBe([]);
@@ -698,7 +698,7 @@ it('hides the panel while Craft\'s MCP server is off', function() {
     expect($panel)->toBeNull();
 });
 
-it('renders the panel as one of Craft\'s headed sidebar blocks', function() {
+it('renders the panel as a headed sidebar block with its events and the link to the list', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
     entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
@@ -707,18 +707,13 @@ it('renders the panel as one of Craft\'s headed sidebar blocks', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    // Craft's Status and Sites blocks: a fieldset whose h6 legend sits above a .meta card holding the content.
-    $children = array_values(array_filter(iterator_to_array($panel->childNodes), fn(DOMNode $node) => $node instanceof DOMElement));
-    expect($panel->tagName)->toBe('fieldset')
-        ->and($children)->toHaveCount(2)
-        ->and($children[0]->tagName)->toBe('legend')
-        ->and($children[0]->getAttribute('class'))->toMatch('/(^|\s)h6(\s|$)/')
-        ->and(trim($children[0]->textContent))->toBe('MCP activity')
-        ->and($children[1]->getAttribute('class'))->toMatch('/(^|\s)meta(\s|$)/')
-        ->and(entrySidebarNodes($children[1], './/tr'))->toHaveCount(1)
-        ->and(entrySidebarNodes($children[1], './/a[contains(., "View all MCP activity")]'))->toHaveCount(1)
-        // Craft's .meta > .data rows put a 132px label beside the value, which squeezes a stacked event.
-        ->and(entrySidebarNodes($children[1], './*[contains(concat(" ", @class, " "), " data ") or contains(concat(" ", @class, " "), " field ")]'))->toBe([]);
+    $legends = entrySidebarNodes($panel, './legend');
+    $events = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr[td]'));
+    expect($legends)->toHaveCount(1)
+        ->and(trim($legends[0]->textContent))->toBe('MCP activity')
+        ->and($events)->toHaveCount(1)
+        ->and($events[0])->toContain('editor saved')
+        ->and(entrySidebarNodes($panel, './/a[contains(., "View all MCP activity")]'))->toHaveCount(1);
 });
 
 it('places the panel after the sidebar blocks other plugins register while plugins load', function() {

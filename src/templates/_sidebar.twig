@@ -3,11 +3,13 @@
     <legend class="h6">{{ 'MCP activity'|t('mcp-activity') }}</legend>
     {# The events sit directly in the card, not in Craft's .data rows: those put a label beside the value, which leaves a stacked event no room. px-m and py-m give the inset Craft's rows give their labels. #}
     <div class="meta px-m py-m">
-        {% for day in days %}
-            <h3 class="h6 light">{{ day.label }}</h3>
-            {# Craft's narrow table column (td.thin: nowrap, as narrow as its widest time) keeps the times aligned. #}
-            <table class="fullwidth">
+        {# One table for all days, so Craft's narrow column (td.thin: nowrap, as narrow as its widest time) aligns the times across them. Each day is a row group headed by its date. #}
+        <table class="fullwidth">
+            {% for day in days %}
                 <tbody>
+                    <tr>
+                        <th colspan="2" scope="rowgroup"><h3 class="h6 light">{{ day.label }}</h3></th>
+                    </tr>
                     {% for event in day.events %}
                         <tr>
                             <td class="thin topalign light"><time datetime="{{ event.datetime }}">{{ event.time }}</time></td>
@@ -19,8 +21,8 @@
                         </tr>
                     {% endfor %}
                 </tbody>
-            </table>
-        {% endfor %}
+            {% endfor %}
+        </table>
         <p><a href="{{ listUrl }}">{{ 'View all MCP activity for this entry'|t('mcp-activity') }}</a></p>
     </div>
 </fieldset>
