@@ -234,3 +234,91 @@ it('answers 404 for a call that does not exist', function() {
 
     $case->get('/admin/mcp-activity/987654321')->assertNotFound();
 });
+
+it('keeps the active search when the filters are applied', function() {
+    $case = activityScreensCase();
+    $match = activityScreensCall(['clientLabel' => 'Windsurf', 'outcome' => 'toolError']);
+    activityScreensCall(['clientLabel' => 'Windsurf', 'outcome' => 'success']);
+    activityScreensCall(['clientLabel' => 'Cursor', 'outcome' => 'toolError']);
+    $case->actingAs(Mcp::admin());
+
+    $case->get('/admin/mcp-activity?search=windsurf')
+        ->assertOk()
+        ->assertSee('name="search" value="windsurf"', false);
+    expect(activityScreensIds(activityScreensTableData(['search' => 'windsurf', 'outcome' => 'toolError'])))->toBe([$match]);
+});
+
+it('links a draft edit to the draft, not to the canonical entry', function() {
+    $case = activityScreensCase();
+    $entry = activityScreensEntry();
+    $draft = Craft::$app->getDrafts()->createDraft($entry, Mcp::admin()->id);
+    $id = activityScreensCall(['elements' => [
+        ['elementId' => $draft->id, 'canonicalId' => $entry->id, 'draftId' => $draft->draftId, 'ownerId' => null, 'siteId' => $entry->siteId, 'type' => Entry::class, 'action' => 'saved', 'revisionId' => null],
+    ]]);
+    $case->actingAs(Mcp::admin());
+
+    $html = $case->get("/admin/mcp-activity/$id")->assertOk()->content;
+    preg_match_all('~<tr>\s*<td>.*?</td>\s*<td>(.*?)</td>\s*<td>(.*?)</td>~s', $html, $cells);
+
+    expect($cells[2][0] ?? '')->toContain(htmlspecialchars($draft->getCpEditUrl()))
+        ->and($cells[1][0] ?? '')->toContain(htmlspecialchars($entry->getCpEditUrl()));
+});
+
+it('shows a trashed element as trashed, not as gone', function() {
+    $case = activityScreensCase();
+    $entry = activityScreensEntry();
+    expect(Craft::$app->getElements()->deleteElement($entry))->toBeTrue();
+    $id = activityScreensCall(['elements' => [
+        ['elementId' => $entry->id, 'canonicalId' => $entry->id, 'draftId' => null, 'ownerId' => null, 'siteId' => $entry->siteId, 'type' => Entry::class, 'action' => 'deleted', 'revisionId' => null],
+    ]]);
+    $case->actingAs(Mcp::admin());
+
+    $case->get("/admin/mcp-activity/$id")
+        ->assertOk()
+        ->assertSee('data-id="' . $entry->id . '"', false)
+        ->assertSee('data-trashed', false)
+        ->assertDontSee('no longer exists');
+});
+
+it('ignores a date filter that is not a plain date', function() {
+    $case = activityScreensCase();
+    $id = activityScreensCall(['dateCreated' => activityScreensAt('2026-10-01 12:00')]);
+    $case->actingAs(Mcp::admin());
+
+    $trailing = activityScreensTableData(['from' => "2026-12-01\0"]);
+    $trailing->assertOk();
+    $embedded = activityScreensTableData(['from' => "2026-12\0-01", 'to' => "2026-12-01\0x"]);
+    $embedded->assertOk();
+
+    expect(activityScreensIds($embedded))->toBe([$id]);
+});
+
+it('offers each user once in the user filter, under their latest name', function() {
+    $case = activityScreensCase();
+    $editor = UserFactory::factory()->set('active', true)->create();
+    activityScreensCall(['userId' => $editor->id, 'userLabel' => 'zed-old', 'dateCreated' => activityScreensAt('2026-10-01 12:00')]);
+    activityScreensCall(['userId' => $editor->id, 'userLabel' => 'amy-new', 'dateCreated' => activityScreensAt('2026-10-02 12:00')]);
+    activityScreensCall(['userId' => $editor->id, 'userLabel' => 'amy-new', 'dateCreated' => activityScreensAt('2026-10-03 12:00')]);
+    $case->actingAs(Mcp::admin());
+
+    $html = $case->get('/admin/mcp-activity')->assertOk()->content;
+
+    expect(substr_count($html, 'value="' . $editor->id . '"'))->toBe(1)
+        ->and($html)->toContain('amy-new')
+        ->and($html)->not->toContain('zed-old');
+});
+
+it('filters on the app name a row shows when the app gave no client label', function() {
+    $case = activityScreensCase();
+    $fallback = activityScreensCall(['clientLabel' => '', 'clientInfoName' => 'cursor-ide', 'clientInfoVersion' => '2.0']);
+    activityScreensCall(['clientLabel' => 'Claude']);
+    $case->actingAs(Mcp::admin());
+
+    $html = $case->get('/admin/mcp-activity')->assertOk()->content;
+    $response = activityScreensTableData(['client' => 'cursor-ide']);
+    $rows = $response->json()->json('data');
+
+    expect($html)->toContain('value="cursor-ide"')
+        ->and(array_column($rows, 'id'))->toBe([$fallback])
+        ->and($rows[0]['app'] ?? null)->toBe('cursor-ide (reported by the app)');
+});

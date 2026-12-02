@@ -8,10 +8,12 @@
 {% set anyOption = [{label: 'All'|t('mcp-activity'), value: ''}] %}
 
 {% block content %}
-    <form method="get" action="{{ formAction }}" class="flex flex-wrap" style="align-items: flex-end; margin-bottom: var(--l);">
+    <form id="mcp-activity-filters" method="get" action="{{ formAction }}" class="flex flex-wrap" style="align-items: flex-end; margin-bottom: var(--l);">
         {% for name, value in formParams %}
             {{ hiddenInput(name, value) }}
         {% endfor %}
+        {# The table's search box keeps its term in the page URL; filtering keeps narrowing that search. #}
+        {{ hiddenInput('search', filters.search) }}
         {{ forms.selectField({
             label: 'User'|t('mcp-activity'),
             name: 'userId',
@@ -70,6 +72,17 @@
         // The URL's search applies to the first load only, so clearing the table's own search box shows everything.
         let initialSearch = filters.search;
         delete filters.search;
+
+        // The search box writes its term to the URL after the page loaded, so it is read again on submit.
+        document.getElementById('mcp-activity-filters').addEventListener('submit', (event) => {
+            const search = new URL(window.location.href).searchParams.get('search') || '';
+            const input = event.target.querySelector('input[type="hidden"][name="search"]');
+            if (search) {
+                input.value = search;
+            } else {
+                input.remove();
+            }
+        });
 
         new Craft.VueAdminTable({
             container: '#mcp-activity-table',

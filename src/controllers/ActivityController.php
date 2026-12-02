@@ -17,6 +17,7 @@ use DateTime;
 use DateTimeZone;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\Plugin;
+use yii\db\Expression;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
@@ -29,6 +30,8 @@ class ActivityController extends Controller
     private const MAX_PER_PAGE = 100;
     private const FILTERS = ['userId', 'client', 'capability', 'outcome', 'from', 'to', 'elementId', 'search'];
     private const OUTCOMES = ['success', 'toolError', 'protocolError'];
+    // A personal access token may have no name; the app's self-reported clientInfo name stands in for it.
+    private const APP_NAME = "COALESCE(NULLIF([[clientLabel]], ''), [[clientInfoName]])";
 
     public function beforeAction($action): bool
     {
@@ -56,13 +59,18 @@ class ActivityController extends Controller
             'formAction' => $formAction,
             'formParams' => $formParams,
             'filters' => $this->filterValues(),
+            // One option per user, under the name of their latest call.
             'users' => $repository->query()
                 ->select(['userLabel', 'userId'])
-                ->where(['not', ['userId' => null]])
-                ->orderBy(['userLabel' => SORT_ASC])
+                ->where(['id' => $repository->query()
+                    ->select(new Expression('MAX([[id]])'))
+                    ->where(['not', ['userId' => null]])
+                    ->groupBy('userId'),
+                ])
+                ->orderBy(['userLabel' => SORT_ASC, 'userId' => SORT_ASC])
                 ->indexBy('userId')
                 ->column(),
-            'clients' => $this->distinct('clientLabel'),
+            'clients' => $this->distinct(new Expression(self::APP_NAME)),
             'capabilities' => $this->distinct('capability'),
             'outcomes' => array_combine(self::OUTCOMES, array_map(fn(string $outcome) => $this->outcomeLabel($outcome), self::OUTCOMES)),
         ]);
@@ -144,7 +152,7 @@ class ActivityController extends Controller
             $query->andWhere(['userId' => (int)$filters['userId']]);
         }
         if ($filters['client'] !== '') {
-            $query->andWhere(['clientLabel' => $filters['client']]);
+            $query->andWhere(['=', new Expression(self::APP_NAME), $filters['client']]);
         }
         if ($filters['capability'] !== '') {
             $query->andWhere(['capability' => $filters['capability']]);
@@ -184,7 +192,8 @@ class ActivityController extends Controller
      */
     private function startOfDay(string $value): ?DateTime
     {
-        if ($value === '') {
+        // Checked before parsing: DateTime refuses input with NUL bytes by throwing.
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
             return null;
         }
 
@@ -196,18 +205,20 @@ class ActivityController extends Controller
     /**
      * @return list<string>
      */
-    private function distinct(string $column): array
+    private function distinct(string|Expression $column): array
     {
         return $this->repository()->query()
-            ->select($column)
+            ->select(['value' => $column])
             ->distinct()
-            ->where(['not', [$column => [null, '']]])
-            ->orderBy([$column => SORT_ASC])
+            ->where(['is not', $column, null])
+            ->andWhere(['!=', $column, ''])
+            ->orderBy(['value' => SORT_ASC])
             ->column();
     }
 
     /**
-     * A row in the admin table's API format; every value is HTML, as the table renders it unescaped.
+     * A row in the admin table's API format. The table renders column values as HTML but the title as text,
+     * so only the columns are encoded.
      *
      * @param array<string, mixed> $row
      * @return array<string, mixed>
@@ -218,10 +229,10 @@ class ActivityController extends Controller
 
         return [
             'id' => (int)$row['id'],
-            'title' => Html::encode($this->formatDate($row['dateCreated'])),
+            'title' => $this->formatDate($row['dateCreated']),
             'url' => UrlHelper::cpUrl('mcp-activity/' . $row['id']),
             'user' => Html::encode((string)$row['userLabel']),
-            'app' => Html::encode($this->reportedLabel($row['clientLabel'] ?: trim($row['clientInfoName'] . ' ' . $row['clientInfoVersion']))),
+            'app' => Html::encode($this->reportedLabel($row['clientLabel'] ?: $row['clientInfoName'])),
             'method' => Html::encode($row['method']),
             'capability' => Html::encode((string)$row['capability']),
             'outcome' => Html::encode($this->outcomeLabel($row['outcome'])),
@@ -303,7 +314,8 @@ class ActivityController extends Controller
     private function elementHtml(string $type, int $id, ?int $siteId): string
     {
         $isElementType = is_subclass_of($type, ElementInterface::class);
-        $element = $isElementType ? Craft::$app->getElements()->getElementById($id, $type, $siteId) : null;
+        // Trashed elements can still be restored; Craft's chip shows them without a link.
+        $element = $isElementType ? Craft::$app->getElements()->getElementById($id, $type, $siteId, ['trashed' => null]) : null;
 
         if ($element !== null) {
             return Cp::elementChipHtml($element, ['hyperlink' => true]);
