@@ -189,6 +189,32 @@ function entrySidebarText(DOMNode $node): string
     return (string)preg_replace('/[ \t\r\n]+/', ' ', trim($node->textContent, " \t\r\n"));
 }
 
+/**
+ * The node's text split at its `<wbr>` break opportunities.
+ *
+ * @return list<string>
+ */
+function entrySidebarPieces(DOMNode $node): array
+{
+    $pieces = [''];
+    $walk = function(DOMNode $node) use (&$walk, &$pieces) {
+        foreach ($node->childNodes as $child) {
+            if ($child instanceof DOMText) {
+                $pieces[array_key_last($pieces)] .= $child->textContent;
+            } else {
+                // libxml's HTML parser does not know `<wbr>` is void and nests the text after it inside it.
+                if ($child instanceof DOMElement && $child->tagName === 'wbr') {
+                    $pieces[] = '';
+                }
+                $walk($child);
+            }
+        }
+    };
+    $walk($node);
+
+    return array_map(fn(string $piece) => trim((string)preg_replace('/[ \t\r\n]+/', ' ', $piece), ' '), $pieces);
+}
+
 function entrySidebarTime(string $date): string
 {
     return Craft::$app->getFormatter()->asTime(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'short');
@@ -676,6 +702,38 @@ it('lets a long unbroken user name wrap at break opportunities, without inline s
         ->and(entrySidebarNodes($sentence, './/wbr'))->not->toBe([])
         ->and(entrySidebarNodes($sentence, './/b'))->toBe([])
         ->and(entrySidebarNodes($panel, './/*[@style]'))->toBe([]);
+});
+
+it('keeps names up to 22 characters whole and breaks longer ones after their separators', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $dotted = 'assistant.contentteam.lameco.example.org';
+    entrySidebarCall('2026-11-28 09:00', ['userLabel' => $dotted, 'elements' => [entrySidebarItem($entry)]]);
+    entrySidebarCall('2026-11-28 10:00', ['userLabel' => 'Integrations', 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $sentences = entrySidebarNodes($panel, './/tr[td]/td[2]/div[1]');
+    expect(mb_strlen($dotted))->toBe(40)
+        ->and(entrySidebarPieces($sentences[0]))->toBe(['Integrations saved'])
+        ->and(entrySidebarPieces($sentences[1]))->toBe(['assistant.', 'contentteam.', 'lameco.', 'example.', 'org saved']);
+});
+
+it('keeps the ellipsis of a cut app name on the line of the character before it', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    // Cut after its dot, the name's only separator would put a break right before the ellipsis.
+    entrySidebarCall('2026-11-28 09:00', ['clientLabel' => str_repeat('a', 29) . '.' . str_repeat('b', 10), 'elements' => [entrySidebarItem($entry)]]);
+
+    entrySidebarCase()->actingAs(entrySidebarUser($section, true));
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $app = entrySidebarNodes($panel, './/tr[td]/td[2]//*[@title]');
+    expect($app)->toHaveCount(1)
+        ->and(entrySidebarPieces($app[0]))->toBe([str_repeat('a', 22), str_repeat('a', 7) . '.…']);
 });
 
 it('hides the panel while Craft\'s MCP server is off', function() {

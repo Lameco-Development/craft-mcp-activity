@@ -14,9 +14,15 @@ use craft\helpers\Html;
 class CallFormatter
 {
     /**
-     * How many characters of an unbroken run breakableHtml keeps together.
+     * The longest unbroken run breakableHtml leaves whole: about the width of the sidebar column, so a word that fits
+     * moves to the next line whole instead of splitting.
      */
-    private const UNBROKEN_LENGTH = 10;
+    private const UNBROKEN_LENGTH = 22;
+
+    /**
+     * Characters after which a long run breaks first, as a reader would split a domain, path or handle.
+     */
+    private const SEPARATORS = ['.', '-', '_', '@', '/'];
 
     /**
      * Lookups by ID for one render: a screen names the same users and elements in many rows.
@@ -82,12 +88,55 @@ class CallFormatter
             return Html::encode($text);
         }
 
-        return implode('', array_map(function(string $part) {
-            // Whole grapheme clusters, so a break never separates a letter from its accent.
-            preg_match_all('/\X{1,' . self::UNBROKEN_LENGTH . '}/u', $part, $matches);
+        return implode('', array_map(
+            fn(string $part) => implode('<wbr>', array_map(fn(string $segment) => Html::encode($segment), $this->segments($part))),
+            $parts,
+        ));
+    }
 
-            return implode('<wbr>', array_map(fn(string $segment) => Html::encode($segment), $matches[0]));
-        }, $parts));
+    /**
+     * The run cut where it may wrap: whole when it is short, else after each separator, and every UNBROKEN_LENGTH
+     * characters only when it has none.
+     *
+     * @return list<string>
+     */
+    private function segments(string $run): array
+    {
+        // Whole grapheme clusters, so a break never separates a letter from its accent.
+        preg_match_all('/\X/u', $run, $matches);
+        $graphemes = $matches[0];
+        if (count($graphemes) <= self::UNBROKEN_LENGTH) {
+            return [$run];
+        }
+
+        $segments = [''];
+        $hasSeparator = false;
+        foreach ($graphemes as $i => $grapheme) {
+            $segments[array_key_last($segments)] .= $grapheme;
+            $next = $graphemes[$i + 1] ?? null;
+            // The ellipsis of a cut name stays with the character before it, never on a line of its own.
+            if ($next === null || $next === '…') {
+                continue;
+            }
+            if (in_array($grapheme, self::SEPARATORS, true)) {
+                $hasSeparator = true;
+                $segments[] = '';
+            }
+        }
+        if ($hasSeparator) {
+            return $segments;
+        }
+
+        $segments = [];
+        foreach (array_chunk($graphemes, self::UNBROKEN_LENGTH) as $chunk) {
+            if ($segments !== [] && $chunk[0] === '…') {
+                $segments[array_key_last($segments)] .= implode('', $chunk);
+                continue;
+            }
+            $segments[] = implode('', $chunk);
+        }
+
+        return $segments;
     }
 
     /**
