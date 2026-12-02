@@ -81,15 +81,15 @@ class CallFormatter
     }
 
     /**
-     * A plain link with the given label to the element, or only the label when the element is gone or
-     * trashed, or the viewer may not view it.
+     * A plain link with the given label to the element, or null when the element is gone or trashed, or
+     * the viewer may not view it: the label alone would name something the viewer cannot open.
      */
-    public function linkHtml(string $type, int $id, ?int $siteId, string $label): string
+    public function linkHtml(string $type, int $id, ?int $siteId, string $label): ?string
     {
         $element = $this->element($type, $id, $siteId);
         $url = $element !== null && !$element->trashed && $this->canView($element) ? $element->getCpEditUrl() : null;
 
-        return $url !== null ? Html::a(Html::encode($label), $url) : Html::encode($label);
+        return $url !== null ? Html::a(Html::encode($label), $url) : null;
     }
 
     /**

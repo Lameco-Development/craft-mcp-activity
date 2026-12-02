@@ -351,12 +351,33 @@ it('names a draft and a user the viewer may not view without a link or their nam
     $html = $panel->ownerDocument->saveHTML($panel);
     $event = entrySidebarNodes($panel, './/ul/li')[0];
     expect($html)->toContain('stored-label')
-        ->and(preg_replace('/\s+/', ' ', trim($event->textContent)))->toContain('edited a draft draft')
+        // A bare "draft" label without its link tells the viewer nothing the action does not.
+        ->and(preg_replace('/\s+/', ' ', trim($event->textContent)))->toMatch('/edited a draft(?! draft)/')
         ->and(entrySidebarNodes($event, './/a'))->toBe([]);
     expect($html)->not->toContain('data-id="' . $author->id . '"')
         ->and($html)->not->toContain('data-id="' . $draft->id . '"')
         ->and($html)->not->toContain('Secret draft name')
         ->and($html)->not->toContain(htmlspecialchars((string)$draft->getCpEditUrl()));
+});
+
+it('drops the draft and revision labels once they are gone', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    entrySidebarCall('2026-11-28 11:00', ['elements' => [entrySidebarItem($entry, ['revisionId' => 999999])]]);
+    Craft::$app->getElements()->deleteElement($draft, true);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/ul/li'));
+    expect($texts)->toHaveCount(2)
+        ->and($texts[0])->not->toContain('revision')
+        ->and($texts[1])->toMatch('/edited a draft(?! draft)/')
+        ->and(entrySidebarNodes($panel, './/ul/li//a'))->toBe([]);
 });
 
 it('counts a request with several calls as one event before the limit of 5', function() {

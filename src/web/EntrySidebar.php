@@ -101,7 +101,8 @@ class EntrySidebar
     }
 
     /**
-     * A small link to the draft or revision the event produced; an event on the entry itself needs none.
+     * A small link to the draft or revision the event produced, or null when it cannot be linked; an event
+     * on the entry itself needs none.
      * Drafts are resolved by their own element ID (R28).
      *
      * @param array<string, mixed> $item
