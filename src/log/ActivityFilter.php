@@ -30,6 +30,12 @@ final class ActivityFilter extends ActionFilter
 
     private const MAX_ERROR_LENGTH = 500;
 
+    // Tool and prompt names and session IDs come from the client. Only what reads as a name or an
+    // ID is stored, so a secret, an address or markup sent in their place never reaches a column.
+    private const CAPABILITY_PATTERN = '~^[A-Za-z0-9_.\-/]{1,128}\z~';
+    private const SESSION_ID_PATTERN = '~^[A-Za-z0-9._:-]{1,128}\z~';
+    private const INVALID = '[invalid]';
+
     private bool $logging = false;
     private ?\Closure $exceptionHandler = null;
     private float $startedAt = 0.0;
@@ -188,8 +194,7 @@ final class ActivityFilter extends ActionFilter
             // initialize gets its session ID only in the response.
             $sessionId = $result->getHeaders()->get('Mcp-Session-Id') ?? $sessionId;
         }
-        // Stored and looked up cut the same way, so a long ID still finds its own initialize.
-        $sessionId = is_string($sessionId) && $sessionId !== '' ? $this->limit($sessionId) : null;
+        $sessionId = is_string($sessionId) && preg_match(self::SESSION_ID_PATTERN, $sessionId) === 1 ? $sessionId : null;
 
         $calls = Craft::$container->get(ExchangeParser::class)
             ->parse($this->requestBody, $responseBody, is_string($contentType) ? $contentType : null);
@@ -218,6 +223,18 @@ final class ActivityFilter extends ActionFilter
                 $clientInfo = $sessionClientInfo;
             }
 
+            $capability = $call->capability;
+            $errorMessage = $call->errorMessage;
+            if ($call->method === 'resources/read') {
+                $capability = $capability !== null ? Craft::$container->get(UriSanitizer::class)->sanitizeCapability($capability) : null;
+            } elseif ($capability !== null && preg_match(self::CAPABILITY_PATTERN, $capability) !== 1) {
+                // The server echoes an unknown name in its error.
+                if ($errorMessage !== null && $capability !== '') {
+                    $errorMessage = str_replace($capability, self::INVALID, $errorMessage);
+                }
+                $capability = self::INVALID;
+            }
+
             try {
                 $repository->save([
                     'requestUid' => $requestUid,
@@ -229,11 +246,9 @@ final class ActivityFilter extends ActionFilter
                     'clientInfoVersion' => $this->limit($clientInfo['version'] ?? null),
                     'sessionId' => $sessionId,
                     'method' => $call->method,
-                    'capability' => $this->limit($call->method === 'resources/read' && $call->capability !== null
-                        ? Craft::$container->get(UriSanitizer::class)->sanitizeCapability($call->capability)
-                        : $call->capability),
+                    'capability' => $this->limit($capability),
                     'outcome' => $call->outcome,
-                    'errorMessage' => $this->errorMessage($call->errorMessage),
+                    'errorMessage' => $this->errorMessage($errorMessage),
                     'arguments' => $summary->summarize($call->arguments),
                     'argumentsHash' => $summary->hash($call->arguments),
                     // A batch's elements and duration belong to the whole HTTP request; the

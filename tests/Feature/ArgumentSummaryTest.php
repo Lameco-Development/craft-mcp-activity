@@ -43,13 +43,31 @@ it('summarizes dotted addresses and trailing newlines under identifier keys', fu
     expect((new ArgumentSummary())->summarize([
         'operation' => '192.0.2.10',
         'status' => '10.0.0.1',
+        'mode' => 'fe80::1',
+        'type' => 'localhost:8080',
         'sectionHandle' => "news\n",
         'entryId' => "42\n",
     ]))->toBe([
         'operation' => ['length' => 10],
         'status' => ['length' => 8],
+        'mode' => ['length' => 7],
+        'type' => ['length' => 14],
         'sectionHandle' => ['length' => 5],
         'entryId' => ['length' => 3],
+    ]);
+});
+
+it('replaces a key that is not a plain name by its position, and summarizes its value as usual', function() {
+    expect((new ArgumentSummary())->summarize([
+        'entryId' => 4,
+        'apiKey-ABC123!' => 'SECRET',
+        'note: call me on 0612345678' => ['entryId' => 5, 'text' => 'hello'],
+        'list' => ['a b' => 1],
+    ]))->toBe([
+        'entryId' => 4,
+        '#1' => '••••••••',
+        '#2' => ['entryId' => 5, 'text' => ['length' => 5]],
+        'list' => ['#0' => 1],
     ]);
 });
 

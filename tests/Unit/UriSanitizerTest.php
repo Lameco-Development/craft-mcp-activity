@@ -41,6 +41,11 @@ it('replaces every piece of an error that may hold a URL or an address', functio
     'bracketed opaque URI with a fragment' => ['see (craft:entry/12#frag)', 'see (craft:entry/12'],
     'whitespace kept as it is' => ["a\t https://example.test/\nb", "a\t [url]\nb"],
     'plain text' => ['Why? See issue #3: entry not found.', 'Why? See issue #3: entry not found.'],
+    'IPv4 address' => ['Connection to 10.0.0.5 refused (from 192.168.1.20).', 'Connection to [ip] refused (from [ip]).'],
+    'IPv6 addresses' => ['Host fe80::1 and 2001:db8::2, not [::1]:8080.', 'Host [ip] and [ip], not [[ip]]:8080.'],
+    'full IPv6 address' => ['peer 2001:0db8:0000:0000:0000:ff00:0042:8329 left', 'peer [ip] left'],
+    'IPv4-mapped IPv6 address' => ['peer ::ffff:192.0.2.1 left', 'peer [ip] left'],
+    'times and class names are no addresses' => ['At 12:30:45 Foo::bar() failed', 'At 12:30:45 Foo::bar() failed'],
 ]);
 
 it('keeps only the scheme, host, port and path of a resource URI', function(string $uri, string $expected) {
@@ -51,7 +56,12 @@ it('keeps only the scheme, host, port and path of a resource URI', function(stri
     'slash inside userinfo' => ['https://user:part/part@example.test/a', 'https://[redacted]'],
     'empty host' => ['file:///etc/passwd', 'file://[redacted]'],
     'at sign in the path' => ['https://example.test/team@blue/item', 'https://example.test'],
-    'IPv6 host' => ['https://[::1]:8080/a?x=1', 'https://[::1]:8080/a'],
+    'IPv6 host' => ['https://[::1]:8080/a?x=1', 'https://[ip]:8080/a'],
+    'IPv4 host' => ['https://10.0.0.5/x', 'https://[ip]/x'],
+    'IPv4 host with userinfo and port' => ['https://u:p@192.168.1.20:8443/x?y', 'https://[ip]:8443/x'],
+    'decimal IPv4 host' => ['http://2130706433/x', 'http://[ip]/x'],
+    'hexadecimal IPv4 host' => ['http://0x7f.0.0.1/x', 'http://[ip]/x'],
+    'host name with digits' => ['https://web1.example.test/x', 'https://web1.example.test/x'],
     'surrounding whitespace' => ["  https://example.test/a \n", 'https://example.test/a'],
     'opaque URI with a query' => ['craft:entry/12?token=x', 'craft:entry/12'],
     'opaque URI with an at sign' => ['craft:user@entry/12?token=x', 'craft:[redacted]'],

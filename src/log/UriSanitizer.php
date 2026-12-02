@@ -21,6 +21,14 @@ final class UriSanitizer
 
     private const VALID_AUTHORITY = '~\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?\z~';
 
+    // A run of hex digits, dots and colons with a colon in it, not glued to a word or another
+    // colon; whether it is an IPv6 address is left to filter_var(), so times such as 12:30:45 stay.
+    private const IPV6_CANDIDATE = '~(?<![\w:])[0-9A-Fa-f.:]*:[0-9A-Fa-f.:]*(?![\w:])~';
+
+    private const IPV4 = '~\b\d{1,3}(?:\.\d{1,3}){3}\b~';
+
+    private const IP = '[ip]';
+
     /**
      * Replaces each whitespace-separated piece that may hold a URL or an address with `[url]`,
      * and cuts a piece holding a scheme at the first query or fragment after it. The scheme may
@@ -54,7 +62,17 @@ final class UriSanitizer
             }
         }
 
-        return implode('', $pieces);
+        // IPv6 first: an IPv4-mapped address would otherwise lose only its IPv4 tail.
+        $text = preg_replace_callback(self::IPV6_CANDIDATE, function(array $match): string {
+            $address = rtrim($match[0], '.');
+
+            return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+                ? self::IP . substr($match[0], strlen($address))
+                : $match[0];
+        }, implode('', $pieces));
+        $text = $text !== null ? preg_replace(self::IPV4, self::IP, $text) : null;
+
+        return $text ?? $this->failed('');
     }
 
     /**
@@ -93,7 +111,7 @@ final class UriSanitizer
                 return $scheme . '://[redacted]';
             }
 
-            return $scheme . '://' . $host . (str_contains($path, '@') ? '' : $path);
+            return $scheme . '://' . $this->withoutIpLiteral($host) . (str_contains($path, '@') ? '' : $path);
         }
 
         $opaque = preg_match(self::OPAQUE, $uri, $parts);
@@ -107,6 +125,29 @@ final class UriSanitizer
         $kept = $this->beforeQuery($uri);
 
         return str_contains($kept, '@') ? $parts[0] . '[redacted]' : $kept;
+    }
+
+    /**
+     * Replaces a host that is an IP literal, keeping the port. Besides dotted and bracketed forms,
+     * a host made only of decimal or 0x-prefixed labels (2130706433, 0x7f.0.0.1) is one too, as
+     * URL parsers read it as an IPv4 address.
+     */
+    private function withoutIpLiteral(string $authority): string
+    {
+        if (str_starts_with($authority, '[')) {
+            return self::IP . substr($authority, (int)strpos($authority, ']') + 1);
+        }
+
+        $colon = strpos($authority, ':');
+        $host = $colon === false ? $authority : substr($authority, 0, $colon);
+        $labels = explode('.', str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
+        foreach ($labels as $label) {
+            if (!ctype_digit($label) && !(strlen($label) >= 2 && strncasecmp($label, '0x', 2) === 0 && ctype_xdigit(substr($label, 2) ?: '0'))) {
+                return $authority;
+            }
+        }
+
+        return self::IP . ($colon === false ? '' : substr($authority, $colon));
     }
 
     private function beforeQuery(string $uri): string

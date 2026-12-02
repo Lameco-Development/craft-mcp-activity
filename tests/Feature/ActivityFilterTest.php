@@ -456,3 +456,41 @@ it('stops the element collector at shutdown when stopping it failed before', fun
 
     expect($collector->stop())->toBe([]);
 });
+
+it('stores no secret, address or markup a client sends in names, keys, headers or errors', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    $tool = 'evil token=SECRET1';
+    mcpRequest([
+        rpcRequest(1, 'tools/call', ['name' => $tool, 'arguments' => ['apiKey-ABC123!' => 'SECRET2', 'entryId' => 4]]),
+        rpcRequest(2, 'resources/read', ['uri' => 'https://10.0.0.5/x']),
+        rpcRequest(3, 'prompts/get', ['name' => 'audit']),
+    ], ['Mcp-Session-Id' => 'x y<script>']);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse([
+        ['jsonrpc' => '2.0', 'id' => 1, 'error' => ['code' => -32602, 'message' => "Tool \"$tool\" not found (from 10.1.2.3 via fe80::abcd)"]],
+        ['jsonrpc' => '2.0', 'id' => 2, 'error' => ['code' => -32002, 'message' => 'Resource not found']],
+        rpcResult(3),
+    ]));
+
+    $rows = loggedRows();
+    $stored = json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    expect($rows)->toHaveCount(3)
+        ->and(array_column($rows, 'capability'))->toBe(['[invalid]', 'https://[ip]/x', 'audit'])
+        ->and(array_column($rows, 'sessionId'))->toBe([null, null, null])
+        ->and($rows[0]['errorMessage'])->toBe('Tool "[invalid]" not found (from [ip] via [ip])')
+        ->and($rows[0]['arguments'])->toBe(['#0' => '••••••••', 'entryId' => 4]);
+    foreach (['SECRET1', 'SECRET2', 'ABC123', 'x y', '<script>', '10.1.2.3', 'fe80::abcd', '10.0.0.5'] as $secret) {
+        expect($stored)->not->toContain($secret);
+    }
+});
+
+it('keeps a session ID and a capability that look like what servers and tools use', function() {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest(rpcRequest(1, 'tools/call', ['name' => 'plugin/entries.save-draft_2']), ['Mcp-Session-Id' => 'a1B2.c3:d4_e5-f6']);
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    expect(loggedRows()[0])->toMatchArray(['capability' => 'plugin/entries.save-draft_2', 'sessionId' => 'a1B2.c3:d4_e5-f6']);
+});

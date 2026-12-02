@@ -29,9 +29,12 @@ final class ArgumentSummary
         self::KIND_UID => '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i',
         // Craft's handle rule, at the length of its handle columns.
         self::KIND_HANDLE => '/^[a-zA-Z][a-zA-Z0-9_]{0,63}\z/',
-        // No dots, so an IP address or host name never passes as a token.
-        self::KIND_TOKEN => '/^[A-Za-z][A-Za-z0-9_:\\\\\/-]{0,63}\z/',
+        // No dots or colons, so no IPv4/IPv6 address, host name or host:port passes as a token.
+        self::KIND_TOKEN => '/^[A-Za-z][A-Za-z0-9_\\\\\/-]{0,63}\z/',
     ];
+    // A key is stored as sent only when it reads as a name; anything else (a sentence, a value
+    // sent as a key) could carry what the summary exists to keep out.
+    private const KEY_PATTERN = '/^[A-Za-z_][A-Za-z0-9_.-]{0,63}\z/';
 
     /**
      * @param array<array-key, mixed> $arguments
@@ -40,8 +43,9 @@ final class ArgumentSummary
     public function summarize(array $arguments): array
     {
         $summary = [];
+        $position = 0;
         foreach ($arguments as $key => $value) {
-            $summary[$key] = $this->summarizeValue($key, $value, null, false);
+            $summary[$this->storedKey($key, $position++)] = $this->summarizeValue($key, $value, null, false);
         }
 
         try {
@@ -96,8 +100,9 @@ final class ArgumentSummary
             $childKind = $kind !== null && $this->isScalarList($value) ? $kind : null;
             $childInFields = $inFields || $key === 'fields';
             $summary = [];
+            $position = 0;
             foreach ($value as $childKey => $child) {
-                $summary[$childKey] = $this->summarizeValue($childKey, $child, $childKind, $childInFields);
+                $summary[$this->storedKey($childKey, $position++)] = $this->summarizeValue($childKey, $child, $childKind, $childInFields);
             }
 
             return $summary;
@@ -119,6 +124,15 @@ final class ArgumentSummary
 
         // JSON-decoded arguments hold nothing else; keep the summary free of objects regardless.
         return ['type' => get_debug_type($value)];
+    }
+
+    /**
+     * List positions are integers and say nothing; a string key that is no plain name becomes
+     * `#<position>`, which no plain name can collide with.
+     */
+    private function storedKey(int|string $key, int $position): int|string
+    {
+        return is_int($key) || preg_match(self::KEY_PATTERN, $key) === 1 ? $key : '#' . $position;
     }
 
     private function identifierKind(string $key): ?string
