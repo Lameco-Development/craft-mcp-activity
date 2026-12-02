@@ -53,7 +53,7 @@ class CallRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function forElement(int $canonicalId, int $limit = 25): array
+    public function forElement(int $canonicalId, int $limit = 25, int $offset = 0): array
     {
         $rows = $this->query()
             ->where(['id' => $this->query()
@@ -63,6 +63,7 @@ class CallRepository
             ])
             ->orderBy(['dateCreated' => SORT_DESC, 'id' => SORT_DESC])
             ->limit($limit)
+            ->offset($offset)
             ->all();
 
         return array_map(function(array $row) use ($canonicalId) {

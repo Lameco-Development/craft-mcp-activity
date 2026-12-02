@@ -176,6 +176,11 @@ function entrySidebarNodes(DOMElement $panel, string $xpath): array
     return $nodes;
 }
 
+function entrySidebarTime(string $date): string
+{
+    return Craft::$app->getFormatter()->asTime(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'short');
+}
+
 function entrySidebarDay(string $date): string
 {
     return Craft::$app->getFormatter()->asDate(new DateTime($date, new DateTimeZone(Craft::$app->getTimeZone())), 'long');
@@ -334,8 +339,9 @@ it('stops at 5 events when a call names the entry more than once', function() {
         entrySidebarItem($draft, ['draftId' => $draft->draftId]),
         entrySidebarItem($entry),
     ]]);
+    // Different users, so the saves are not merged into one row.
     for ($i = 0; $i < 4; $i++) {
-        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['userLabel' => "editor-$i", 'elements' => [entrySidebarItem($entry)]]);
     }
 
     entrySidebarCase()->actingAs($user);
@@ -395,6 +401,42 @@ it('drops the draft and revision labels once they are gone', function() {
         ->and(entrySidebarNodes($panel, './/tr//a'))->toBe([]);
 });
 
+it('merges consecutive identical events of a day into one row with a count, up to 5 rows', function() {
+    $section = entrySidebarSection();
+    $entry = entrySidebarEntry($section);
+    $user = entrySidebarUser($section, true);
+    $draft = Craft::$app->getDrafts()->createDraft($entry, $user->id);
+    $save = ['elements' => [entrySidebarItem($entry)]];
+    entrySidebarCall('2026-11-26 09:00', ['userLabel' => 'outside-editor', ...$save]);
+    // The same save as the next one, but on another day.
+    entrySidebarCall('2026-11-27 23:00', $save);
+    entrySidebarCall('2026-11-28 09:00', $save);
+    // More draft edits in a row than the panel reads at once, so the count spans its reads.
+    for ($i = 0; $i < 30; $i++) {
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($draft, ['draftId' => $draft->draftId])]]);
+    }
+    entrySidebarCall('2026-11-28 10:40', $save);
+    entrySidebarCall('2026-11-28 10:50', $save);
+    entrySidebarCall('2026-11-28 11:00', ['clientLabel' => 'Cursor', ...$save]);
+
+    entrySidebarCase()->actingAs($user);
+    $panel = entrySidebarPanel($entry);
+
+    expect($panel)->not->toBeNull();
+    $rows = array_map(fn(DOMElement $row) => array_map(
+        fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)),
+        entrySidebarNodes($row, './td[1] | ./td[2]/div[1]'),
+    ), entrySidebarNodes($panel, './/tr'));
+    // Newest first; a merged row shows the time of its latest event.
+    expect($rows)->toBe([
+        [entrySidebarTime('2026-11-28 11:00'), 'editor saved'],
+        [entrySidebarTime('2026-11-28 10:50'), 'editor saved (2×)'],
+        [entrySidebarTime('2026-11-28 10:29'), 'editor edited a draft (30×)'],
+        [entrySidebarTime('2026-11-28 09:00'), 'editor saved'],
+        [entrySidebarTime('2026-11-27 23:00'), 'editor saved'],
+    ]);
+});
+
 it('counts a request with several calls as one event before the limit of 5', function() {
     $section = entrySidebarSection();
     $entry = entrySidebarEntry($section);
@@ -402,7 +444,7 @@ it('counts a request with several calls as one event before the limit of 5', fun
     entrySidebarCall('2026-11-26 09:00', ['userLabel' => 'outside-editor', 'elements' => [entrySidebarItem($entry)]]);
     entrySidebarCall('2026-11-27 09:00', ['userLabel' => 'oldest-editor', 'elements' => [entrySidebarItem($entry)]]);
     for ($i = 0; $i < 3; $i++) {
-        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['elements' => [entrySidebarItem($entry)]]);
+        entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), ['userLabel' => "editor-$i", 'elements' => [entrySidebarItem($entry)]]);
     }
     // Every call of a batch stores the elements of the whole request.
     $requestUid = StringHelper::UUID();

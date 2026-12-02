@@ -8,6 +8,7 @@ use craft\helpers\DateTimeHelper;
 use craft\helpers\Html;
 use craft\helpers\UrlHelper;
 use craft\web\View;
+use DateTime;
 use lameco\mcpactivity\log\CallRepository;
 
 /**
@@ -21,6 +22,11 @@ class EntrySidebar
      * The app's name is self-reported and can be any length; the sidebar shows this much of it.
      */
     private const APP_NAME_LENGTH = 30;
+
+    /**
+     * How many calls one read takes: a run of identical events can span many calls, and its count must be complete.
+     */
+    private const PAGE_SIZE = 25;
 
     public function __construct(
         private readonly CallRepository $repository,
@@ -36,36 +42,28 @@ class EntrySidebar
         $canonicalId = (int)$entry->getCanonicalId();
         $formatter = Craft::$app->getFormatter();
         $days = [];
-        $count = 0;
 
-        foreach ($this->repository->forElement($canonicalId, self::LIMIT) as $call) {
-            $date = DateTimeHelper::toDateTime($call['dateCreated']);
-            if ($date === false) {
-                continue;
-            }
+        foreach ($this->rows($canonicalId) as $row) {
+            ['call' => $call, 'item' => $item, 'date' => $date] = $row;
             $day = $date->format('Y-m-d');
             $days[$day]['label'] ??= $formatter->asDate($date, 'long');
-
-            foreach ($call['elements'] as $item) {
-                // A call can name the entry in more than one item, so the limit holds for events, not calls.
-                if ($count++ >= self::LIMIT) {
-                    break 2;
-                }
-                $days[$day]['events'][] = [
-                    'time' => $formatter->asTime($date, 'short'),
-                    'datetime' => $date->format(DATE_ATOM),
-                    // One translatable sentence, so a language can put the user and the action in its own order.
-                    'sentenceHtml' => Craft::t('mcp-activity', '{user} {action}', [
-                        'user' => $this->formatter->userLinkHtml($call),
-                        'action' => Html::encode($this->action($item)),
-                    ]),
-                    'linkHtml' => $this->linkHtml($item),
-                    'viaHtml' => $this->viaHtml($call),
-                ];
+            // One translatable sentence, so a language can put the user and the action in its own order.
+            $sentence = Craft::t('mcp-activity', '{user} {action}', [
+                'user' => $this->formatter->userLinkHtml($call),
+                'action' => Html::encode($this->action($item)),
+            ]);
+            if ($row['count'] > 1) {
+                $sentence .= ' ' . Html::encode(Craft::t('mcp-activity', '({count}×)', ['count' => $row['count']]));
             }
+            $days[$day]['events'][] = [
+                'time' => $formatter->asTime($date, 'short'),
+                'datetime' => $date->format(DATE_ATOM),
+                'sentenceHtml' => $sentence,
+                'linkHtml' => $this->linkHtml($item),
+                'viaHtml' => $this->viaHtml($call),
+            ];
         }
 
-        $days = array_filter($days, fn(array $day) => !empty($day['events']));
         if ($days === []) {
             return '';
         }
@@ -74,6 +72,63 @@ class EntrySidebar
             'days' => array_values($days),
             'listUrl' => UrlHelper::cpUrl('mcp-activity', ['elementId' => $canonicalId]),
         ], View::TEMPLATE_MODE_CP);
+    }
+
+    /**
+     * The latest events, newest first, with consecutive identical events merged into one row: at most LIMIT rows,
+     * each shown with the time of its latest event.
+     *
+     * @return list<array{key: list<mixed>, call: array<string, mixed>, item: array<string, mixed>, date: DateTime, count: int}>
+     */
+    private function rows(int $canonicalId): array
+    {
+        $rows = [];
+        $offset = 0;
+        do {
+            $calls = $this->repository->forElement($canonicalId, self::PAGE_SIZE, $offset);
+            $offset += count($calls);
+            foreach ($calls as $call) {
+                $date = DateTimeHelper::toDateTime($call['dateCreated']);
+                if ($date === false) {
+                    continue;
+                }
+                // A call can name the entry in more than one item, so the limit holds for events, not calls.
+                foreach ($call['elements'] as $item) {
+                    $key = $this->mergeKey($date, $call, $item);
+                    $last = array_key_last($rows);
+                    if ($last !== null && $rows[$last]['key'] === $key) {
+                        $rows[$last]['count']++;
+                        continue;
+                    }
+                    // The last row's count is complete once a different event follows it.
+                    if (count($rows) === self::LIMIT) {
+                        return $rows;
+                    }
+                    $rows[] = ['key' => $key, 'call' => $call, 'item' => $item, 'date' => $date, 'count' => 1];
+                }
+            }
+        } while (count($calls) === self::PAGE_SIZE);
+
+        return $rows;
+    }
+
+    /**
+     * What makes two events the same row: the day, the user, the action, the app and the draft or revision.
+     *
+     * @param array<string, mixed> $call
+     * @param array<string, mixed> $item
+     * @return list<mixed>
+     */
+    private function mergeKey(DateTime $date, array $call, array $item): array
+    {
+        return [
+            $date->format('Y-m-d'),
+            $call['userId'] !== null ? (int)$call['userId'] : 'label:' . $call['userLabel'],
+            (string)($item['action'] ?? ''),
+            ($item['draftId'] ?? null) !== null ? (int)$item['elementId'] : null,
+            ($item['revisionId'] ?? null) !== null ? (int)$item['revisionId'] : null,
+            $this->formatter->appName($call),
+        ];
     }
 
     /**
