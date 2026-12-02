@@ -1,0 +1,59 @@
+{
+    "name": "lameco/craft-mcp-activity",
+    "description": "Logs the calls made on Craft CMS's native authenticated MCP server and shows them in the control panel",
+    "type": "craft-plugin",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.2",
+        "craftcms/cms": "^5.12"
+    },
+    "require-dev": {
+        "craftcms/phpstan": "dev-main",
+        "markhuot/craft-pest-core": "^3.2",
+        "pestphp/pest": "^4.0",
+        "phpstan/phpstan": "^2.1",
+        "symplify/easy-coding-standard": "^13.3.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "lameco\\mcpactivity\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "lameco\\mcpactivity\\tests\\": "tests/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Laméco",
+            "homepage": "https://www.lameco.nl"
+        }
+    ],
+    "extra": {
+        "handle": "mcp-activity",
+        "name": "MCP Activity",
+        "developer": "Laméco",
+        "class": "lameco\\mcpactivity\\Plugin"
+    },
+    "scripts": {
+        "check-cs": "ecs check --ansi",
+        "fix-cs": "ecs check --ansi --fix",
+        "phpstan": "phpstan --memory-limit=1G",
+        "test": [
+            "Composer\\Config::disableProcessTimeout",
+            "pest"
+        ]
+    },
+    "config": {
+        "sort-packages": true,
+        "platform": {
+            "php": "8.3"
+        },
+        "allow-plugins": {
+            "yiisoft/yii2-composer": true,
+            "craftcms/plugin-installer": true,
+            "pestphp/pest-plugin": true
+        }
+    }
+}

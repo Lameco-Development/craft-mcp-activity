@@ -1,0 +1,11 @@
+includes:
+    - vendor/craftcms/phpstan/phpstan.neon
+
+parameters:
+    level: 4
+    paths:
+        - src
+        - tests
+    excludePaths:
+        # The test app writes runtime state (compiled classes, logs) here.
+        - tests/_craft/storage (?)

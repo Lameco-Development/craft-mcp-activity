@@ -1,0 +1,23 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Console entry point for the test app, for tests that run a command as a real process. It boots
+ * the same app the test suite does: test config and storage, database from the root `.env`.
+ */
+
+define('CRAFT_BASE_PATH', dirname(__DIR__, 2));
+define('CRAFT_VENDOR_PATH', CRAFT_BASE_PATH . '/vendor');
+
+require CRAFT_VENDOR_PATH . '/autoload.php';
+
+Dotenv\Dotenv::createUnsafeImmutable(CRAFT_BASE_PATH)->safeLoad();
+
+foreach (['CRAFT_CONFIG_PATH' => 'config', 'CRAFT_STORAGE_PATH' => 'storage', 'CRAFT_TEMPLATES_PATH' => 'templates'] as $name => $dir) {
+    putenv(sprintf('%s=%s/tests/_craft/%s', $name, CRAFT_BASE_PATH, $dir));
+}
+putenv('CRAFT_EPHEMERAL=1');
+
+/** @var craft\console\Application $app */
+$app = require CRAFT_VENDOR_PATH . '/craftcms/cms/bootstrap/console.php';
+exit($app->run());

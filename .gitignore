@@ -1,5 +1,10 @@
 /vendor/
+composer.lock
+.DS_Store
 /.env
 /.phpunit.cache/
 /tests/_craft/storage/
+/tests/_craft/templates/
+/tests/_craft/config/license.key
+/tests/_craft/config/project/
 /.superpowers/
