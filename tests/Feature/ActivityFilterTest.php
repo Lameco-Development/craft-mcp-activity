@@ -13,6 +13,7 @@ use lameco\mcpactivity\log\ArgumentSummary;
 use lameco\mcpactivity\log\CallRepository;
 use lameco\mcpactivity\log\ClientResolver;
 use lameco\mcpactivity\log\ElementCollector;
+use lameco\mcpactivity\log\RequestBody;
 use lameco\mcpactivity\Plugin;
 use lameco\mcpactivity\tests\Support\Mcp;
 use markhuot\craftpest\factories\User as UserFactory;
@@ -22,24 +23,34 @@ use yii\web\ForbiddenHttpException;
 use yii\web\UnauthorizedHttpException;
 
 $originalRequestMethod = $_SERVER['REQUEST_METHOD'] ?? null;
+$originalContentLength = $_SERVER['CONTENT_LENGTH'] ?? null;
 
 beforeEach(function() {
     Mcp::generateKeys();
 });
 
-afterEach(function() use ($originalRequestMethod) {
+afterEach(function() use ($originalRequestMethod, $originalContentLength) {
     if ($originalRequestMethod === null) {
         unset($_SERVER['REQUEST_METHOD']);
     } else {
         $_SERVER['REQUEST_METHOD'] = $originalRequestMethod;
     }
+    if ($originalContentLength === null) {
+        unset($_SERVER['CONTENT_LENGTH']);
+    } else {
+        $_SERVER['CONTENT_LENGTH'] = $originalContentLength;
+    }
+    if (($file = mcpBodyFile()) !== null) {
+        @unlink($file);
+        mcpBodyFile(false);
+    }
+    Craft::$container->clear(RequestBody::class);
     Craft::$container->clear(CallRepository::class);
     Craft::$container->clear(ClientResolver::class);
     Craft::$container->clear(ElementCollector::class);
     Craft::$app->get('mcp')->tokenScopes = null;
     Craft::$app->getUser()->setIdentity(null);
     $request = Craft::$app->getRequest();
-    $request->setRawBody('');
     $request->getHeaders()->remove('Authorization');
     $request->getHeaders()->remove('Mcp-Session-Id');
     $request->getHeaders()->remove('X-Http-Method-Override');
@@ -53,14 +64,31 @@ afterEach(function() use ($originalRequestMethod) {
 function mcpRequest(mixed $body, array $headers = [], string $method = 'POST'): void
 {
     $_SERVER['REQUEST_METHOD'] = $method;
+    // The CLI has no php://input, so the body comes from a file, read the same way.
+    $file = mcpBodyFile() ?? (string)tempnam(sys_get_temp_dir(), 'mcp-body');
+    mcpBodyFile($file);
+    file_put_contents($file, is_string($body) ? $body : Json::encode($body));
+    Craft::$container->set(RequestBody::class, fn() => new RequestBody($file));
     $request = Craft::$app->getRequest();
-    $request->setRawBody(is_string($body) ? $body : Json::encode($body));
     foreach (['Authorization', 'Mcp-Session-Id', 'X-Http-Method-Override'] as $name) {
         $request->getHeaders()->remove($name);
     }
     foreach ($headers as $name => $value) {
         $request->getHeaders()->set($name, $value);
     }
+}
+
+/**
+ * The temporary file holding the current test's request body; pass a path to set it, false to forget it.
+ */
+function mcpBodyFile(string|false|null $set = null): ?string
+{
+    static $file = null;
+    if ($set !== null) {
+        $file = $set === false ? null : $set;
+    }
+
+    return $file;
 }
 
 /**
@@ -494,3 +522,30 @@ it('keeps a session ID and a capability that look like what servers and tools us
 
     expect(loggedRows()[0])->toMatchArray(['capability' => 'plugin/entries.save-draft_2', 'sessionId' => 'a1B2.c3:d4_e5-f6']);
 });
+
+/**
+ * A tools/call request of exactly $bytes bytes.
+ */
+function mcpBodyOfSize(int $bytes): string
+{
+    $empty = Json::encode(rpcRequest(1, 'tools/call', ['name' => 'drafts_create', 'arguments' => ['text' => '']]));
+
+    return Json::encode(rpcRequest(1, 'tools/call', ['name' => 'drafts_create', 'arguments' => ['text' => str_repeat('a', $bytes - strlen($empty))]]));
+}
+
+it('logs nothing for a body larger than the MCP server reads', function(?int $contentLength, int $bytes, int $rows) {
+    Craft::$app->getUser()->setIdentity(Mcp::admin());
+    mcpRequest($bytes > 0 ? mcpBodyOfSize($bytes) : rpcRequest(1, 'tools/call', ['name' => 'drafts_create']));
+    if ($contentLength !== null) {
+        $_SERVER['CONTENT_LENGTH'] = (string)$contentLength;
+    }
+    $filter = new ActivityFilter();
+    $filter->beforeAction(mcpAction());
+    $filter->afterAction(mcpAction(), mcpResponse(rpcResult(1)));
+
+    expect(loggedRows())->toHaveCount($rows);
+})->with([
+    'announced as larger' => [4 * 1024 * 1024 + 1, 0, 0],
+    'larger without announcing it' => [null, 4 * 1024 * 1024 + 1, 0],
+    'exactly the limit' => [null, 4 * 1024 * 1024, 1],
+]);

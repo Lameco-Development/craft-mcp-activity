@@ -93,7 +93,11 @@ final class ActivityFilter extends ActionFilter
         if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
             return;
         }
-        $this->requestBody = $request->getRawBody();
+        $body = Craft::$container->get(RequestBody::class)->read();
+        if ($body === null) {
+            return;
+        }
+        $this->requestBody = $body;
 
         // Without a response every logged request still yields a call, so this tells whether the
         // request holds anything worth logging (and not only pings, lists or notifications).
