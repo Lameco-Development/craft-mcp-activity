@@ -2,7 +2,6 @@
 
 use craft\elements\Entry;
 use craft\elements\User;
-use craft\helpers\Cp;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
 use craft\helpers\UrlHelper;
@@ -217,7 +216,7 @@ it('shows the latest 5 MCP events grouped by day to permitted users', function()
     $days = array_map(fn(DOMElement $node) => trim($node->textContent), entrySidebarNodes($panel, './/h3'));
     expect($days)->toBe([entrySidebarDay('2026-11-28'), entrySidebarDay('2026-11-27')]);
 
-    $events = entrySidebarNodes($panel, './/ul/li');
+    $events = entrySidebarNodes($panel, './/tr');
     expect($events)->toHaveCount(5);
     $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), $events);
     // Newest first: the revision save, the draft edit, the restore, the delete.
@@ -252,7 +251,7 @@ it('links a draft edit to the draft and a save to its revision, without a chip f
             fn(DOMElement $a) => [trim($a->textContent), $a->getAttribute('href')],
             entrySidebarNodes($event, './/a'),
         ),
-        entrySidebarNodes($panel, './/ul/li'),
+        entrySidebarNodes($panel, './/tr'),
     );
     // Newest first: the revision save, the draft edit, the plain save of the entry itself.
     expect($links)->toBe([
@@ -303,7 +302,7 @@ it('labels a restored draft as restoring a draft', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/ul/li');
+    $events = entrySidebarNodes($panel, './/tr');
     expect($events)->toHaveCount(1)
         ->and(preg_replace('/\s+/', ' ', trim($events[0]->textContent)))->toContain('restored a draft');
 });
@@ -327,7 +326,7 @@ it('stops at 5 events when a call names the entry more than once', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $events = entrySidebarNodes($panel, './/ul/li');
+    $events = entrySidebarNodes($panel, './/tr');
     expect($events)->toHaveCount(5)
         ->and(preg_replace('/\s+/', ' ', trim($events[4]->textContent)))->toContain('edited a draft');
 });
@@ -349,7 +348,7 @@ it('names a draft and a user the viewer may not view without a link or their nam
 
     expect($panel)->not->toBeNull();
     $html = $panel->ownerDocument->saveHTML($panel);
-    $event = entrySidebarNodes($panel, './/ul/li')[0];
+    $event = entrySidebarNodes($panel, './/tr')[0];
     expect($html)->toContain('stored-label')
         // A bare "draft" label without its link tells the viewer nothing the action does not.
         ->and(preg_replace('/\s+/', ' ', trim($event->textContent)))->toMatch('/edited a draft(?! draft)/')
@@ -373,11 +372,11 @@ it('drops the draft and revision labels once they are gone', function() {
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/ul/li'));
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr'));
     expect($texts)->toHaveCount(2)
         ->and($texts[0])->not->toContain('revision')
         ->and($texts[1])->toMatch('/edited a draft(?! draft)/')
-        ->and(entrySidebarNodes($panel, './/ul/li//a'))->toBe([]);
+        ->and(entrySidebarNodes($panel, './/tr//a'))->toBe([]);
 });
 
 it('counts a request with several calls as one event before the limit of 5', function() {
@@ -399,51 +398,10 @@ it('counts a request with several calls as one event before the limit of 5', fun
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/ul/li'));
+    $texts = array_map(fn(DOMElement $node) => preg_replace('/\s+/', ' ', trim($node->textContent)), entrySidebarNodes($panel, './/tr'));
     expect($texts)->toHaveCount(5)
         ->and(count(array_filter($texts, fn(string $text) => str_contains($text, 'batch-editor'))))->toBe(1)
         ->and($texts[4])->toContain('oldest-editor');
-});
-
-it('marks each event with a decorative icon for its action', function() {
-    $section = entrySidebarSection();
-    $entry = entrySidebarEntry($section);
-    $user = entrySidebarUser($section, true);
-    entrySidebarCall('2026-11-28 08:00', ['elements' => [entrySidebarItem($entry, ['action' => 'deleted'])]]);
-    entrySidebarCall('2026-11-28 09:00', ['elements' => [entrySidebarItem($entry, ['action' => 'restored'])]]);
-    entrySidebarCall('2026-11-28 10:00', ['elements' => [entrySidebarItem($entry)]]);
-
-    entrySidebarCase()->actingAs($user);
-    $panel = entrySidebarPanel($entry);
-
-    expect($panel)->not->toBeNull();
-    // An icon is recognised by its path data: the panel's SVG and Craft's own differ only in serialisation.
-    $pathData = function(string $svg): string {
-        $document = new DOMDocument();
-        @$document->loadHTML($svg);
-
-        return (string)(new DOMXPath($document))->query('//path/@d')->item(0)?->nodeValue;
-    };
-    $icons = array_map(function(DOMElement $event) use ($pathData) {
-        $svgs = entrySidebarNodes($event, './/svg[@aria-hidden="true"]');
-
-        return count($svgs) === 1 ? $pathData((string)$svgs[0]->ownerDocument->saveHTML($svgs[0])) : null;
-    }, entrySidebarNodes($panel, './/ul/li'));
-
-    // Newest first: saved, restored, deleted.
-    expect($icons)->toBe(array_map(
-        fn(string $icon) => $pathData((string)Cp::iconSvg($icon)),
-        ['pencil', 'arrow-rotate-left', 'trash'],
-    ));
-    expect(array_filter($icons))->toHaveCount(3);
-
-    // The icon and its action text form one unit, so the sidebar never wraps between them.
-    foreach (entrySidebarNodes($panel, './/ul/li') as $event) {
-        $unit = entrySidebarNodes($event, './/svg[@aria-hidden="true"]')[0]->parentNode->parentNode;
-        $children = array_values(array_filter(iterator_to_array($unit->childNodes), fn(DOMNode $node) => $node instanceof DOMElement));
-        expect($children)->toHaveCount(2)
-            ->and(trim($children[1]->textContent))->not->toBe('');
-    }
 });
 
 it('shows the panel in Dutch to a Dutch control panel user', function() {
@@ -468,7 +426,7 @@ it('shows the panel in Dutch to a Dutch control panel user', function() {
     expect($text)->toContain('MCP-activiteit')
         ->toContain('heeft een concept bewerkt')
         ->toContain('Alle MCP-activiteit van dit item bekijken');
-    $links = array_map(fn(DOMElement $a) => trim($a->textContent), entrySidebarNodes($panel, './/ul/li//a'));
+    $links = array_map(fn(DOMElement $a) => trim($a->textContent), entrySidebarNodes($panel, './/tr//a'));
     expect($links)->toBe(['revisie', 'concept']);
 });
 
@@ -484,11 +442,11 @@ it('shows the app name, also an app called "0", on a line that lets one long unb
     $panel = entrySidebarPanel($entry);
 
     expect($panel)->not->toBeNull();
-    // A fieldset is at least as wide as its min-content, which break-word (word-wrap) does not lower;
+    // A table cell is at least as wide as its min-content, which break-word (word-wrap) does not lower;
     // overflow-wrap:anywhere does, so a 120-character name cannot widen the panel past the sidebar.
     $apps = array_map(
         fn(DOMElement $node) => trim($node->textContent),
-        entrySidebarNodes($panel, './/ul/li/div[contains(translate(@style, " ", ""), "overflow-wrap:anywhere")]'),
+        entrySidebarNodes($panel, './/tr/td[contains(translate(@style, " ", ""), "overflow-wrap:anywhere")]/div[contains(concat(" ", @class, " "), " light ")]'),
     );
     expect($apps)->toBe(['0', $longName]);
 });
@@ -530,7 +488,7 @@ it('renders the panel as one of Craft\'s headed sidebar blocks', function() {
         ->and($children[0]->getAttribute('class'))->toMatch('/(^|\s)h6(\s|$)/')
         ->and(trim($children[0]->textContent))->toBe('MCP activity')
         ->and($children[1]->getAttribute('class'))->toMatch('/(^|\s)meta(\s|$)/')
-        ->and(entrySidebarNodes($children[1], './/ul/li'))->toHaveCount(1)
+        ->and(entrySidebarNodes($children[1], './/tr'))->toHaveCount(1)
         ->and(entrySidebarNodes($children[1], './/a[contains(., "View all MCP activity")]'))->toHaveCount(1)
         // Craft's .meta > .data rows put a 132px label beside the value, which squeezes a stacked event.
         ->and(entrySidebarNodes($children[1], './*[contains(concat(" ", @class, " "), " data ") or contains(concat(" ", @class, " "), " field ")]'))->toBe([]);

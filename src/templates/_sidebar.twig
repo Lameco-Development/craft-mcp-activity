@@ -5,26 +5,24 @@
     <div class="meta px-m py-m">
         {% for day in days %}
             <h3 class="h6 light">{{ day.label }}</h3>
-            <ul>
-                {% for event in day.events %}
-                    <li class="mb-s">
-                        <div class="flex flex-gap-xs">
-                            <span class="light">{{ event.time }}</span>
-                            {{ event.userHtml|raw }}
-                            {# One unit so the row wraps before the icon, never between the icon and its text. #}
-                            <span class="flex flex-nowrap flex-gap-xs">
-                                {% if event.icon %}<span class="cp-icon small" aria-hidden="true">{{ iconSvg(event.icon) }}</span>{% endif %}
-                                <span>{{ event.action }}</span>
-                            </span>
-                        </div>
-                        {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
-                        {# The name is self-reported: it can be "0" (false in Twig) or one long unbroken string. A fieldset is
-                           never narrower than its min-content, which Craft's break-word (word-wrap) leaves as wide as the
-                           whole name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
-                        {% if event.app is not same as('') %}<div class="smalltext light" style="overflow-wrap:anywhere">{{ event.app }}</div>{% endif %}
-                    </li>
-                {% endfor %}
-            </ul>
+            {# Craft's narrow table column (td.thin: nowrap, as narrow as its widest time) keeps the times aligned. #}
+            <table class="fullwidth">
+                <tbody>
+                    {% for event in day.events %}
+                        <tr>
+                            <td class="thin topalign light"><time datetime="{{ event.datetime }}">{{ event.time }}</time></td>
+                            {# A table cell is never narrower than its min-content, which Craft's break-word (word-wrap) leaves
+                               as wide as one long unbroken name; cp.css has no class for overflow-wrap:anywhere, which lowers it. #}
+                            <td class="topalign" style="overflow-wrap:anywhere">
+                                <div>{{ event.userHtml|raw }} {{ event.action }}</div>
+                                {% if event.linkHtml %}<div class="smalltext">{{ event.linkHtml|raw }}</div>{% endif %}
+                                {# The name is self-reported and can be "0", which is false in Twig. #}
+                                {% if event.app is not same as('') %}<div class="smalltext light">{{ event.app }}</div>{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         {% endfor %}
         <p><a href="{{ listUrl }}">{{ 'View all MCP activity for this entry'|t('mcp-activity') }}</a></p>
     </div>
