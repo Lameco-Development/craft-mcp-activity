@@ -17,12 +17,15 @@ final class UriSanitizer
 
     private const OPAQUE = '~\A' . self::SCHEME . ':~';
 
+    private const SCHEME_ANYWHERE = '~' . self::SCHEME . ':~';
+
     private const VALID_AUTHORITY = '~\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?\z~';
 
     /**
      * Replaces each whitespace-separated piece that may hold a URL or an address with `[url]`,
-     * and cuts a piece that starts with a scheme at its query or fragment. Returns '' when PCRE
-     * fails, as the text may still hold credentials.
+     * and cuts a piece holding a scheme at the first query or fragment after it. The scheme may
+     * sit anywhere in the piece, as the MCP SDK quotes the URI in its error text. Returns '' when
+     * PCRE fails, as the text may still hold credentials.
      */
     public function sanitizeErrorMessage(string $text): string
     {
@@ -41,12 +44,13 @@ final class UriSanitizer
                 $pieces[$i] = '[url]';
                 continue;
             }
-            $scheme = preg_match(self::OPAQUE, $piece);
+            $scheme = preg_match(self::SCHEME_ANYWHERE, $piece, $match, PREG_OFFSET_CAPTURE);
             if ($scheme === false) {
                 return $this->failed('');
             }
             if ($scheme === 1) {
-                $pieces[$i] = $this->beforeQuery($piece);
+                $afterScheme = $match[0][1] + strlen($match[0][0]);
+                $pieces[$i] = substr($piece, 0, $afterScheme) . $this->beforeQuery(substr($piece, $afterScheme));
             }
         }
 

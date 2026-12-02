@@ -37,6 +37,8 @@ it('replaces every piece of an error that may hold a URL or an address', functio
     'at sign without a scheme' => ['user:pw@example.test refused', '[url] refused'],
     'opaque URI with a query' => ['see craft:entry/12?token=x.', 'see craft:entry/12'],
     'opaque URI with a fragment' => ['see craft:entry/12#token', 'see craft:entry/12'],
+    'quoted opaque URI from the MCP SDK' => ['Resource not found for uri: "craft:entry/12?token=x".', 'Resource not found for uri: "craft:entry/12'],
+    'bracketed opaque URI with a fragment' => ['see (craft:entry/12#frag)', 'see (craft:entry/12'],
     'whitespace kept as it is' => ["a\t https://example.test/\nb", "a\t [url]\nb"],
     'plain text' => ['Why? See issue #3: entry not found.', 'Why? See issue #3: entry not found.'],
 ]);
