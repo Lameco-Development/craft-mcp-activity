@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/Lameco-Development/craft-mcp-activity/compare/0.1.0...1.0.0) (2026-12-24)
+
+
+### Documentation
+
+* describe versioning from 1.0.0 ([b439e72](https://github.com/Lameco-Development/craft-mcp-activity/commit/b439e7294f26c8b90534a35d27cb964c51628fc3))
+
 ## 0.1.0 (2026-12-02)
 
 
