@@ -594,7 +594,7 @@ it('counts every call of a run once when a call is logged while the panel reads'
         entrySidebarCall(sprintf('2026-11-28 10:%02d', $i), $edit);
     }
     // An agent's next edit lands after the panel's first read and before its second.
-    Craft::$container->set(CallRepository::class, new class($edit) extends CallRepository {
+    Craft::$container->set(CallRepository::class, new class ($edit) extends CallRepository {
         private bool $logged = false;
 
         public function __construct(private readonly array $edit)
@@ -870,7 +870,7 @@ it('looks at most 5 calls past the 100-call cap for one that continues the last 
         entrySidebarCall(sprintf('2026-11-28 %02d:%02d', 8 + intdiv($i, 60), $i % 60), ['elements' => [entrySidebarItem($entry)]]);
     }
     // The unusable calls come back without an item about the entry, and every read is counted.
-    $repository = new class() extends CallRepository {
+    $repository = new class () extends CallRepository {
         public int $reads = 0;
 
         public function forElement(int $canonicalId, int $limit = 25, ?int $beforeId = null): array
