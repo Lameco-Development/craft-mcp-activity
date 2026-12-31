@@ -103,7 +103,7 @@ it('prunes during garbage collection using retentionDays', function() {
 });
 
 it('keeps garbage collection running when pruning fails', function() {
-    $repository = new class() extends CallRepository {
+    $repository = new class () extends CallRepository {
         public bool $pruned = false;
 
         public function prune(int $retentionDays): int

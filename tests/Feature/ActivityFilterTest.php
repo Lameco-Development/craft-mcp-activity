@@ -301,7 +301,7 @@ it('skips read-only tools when logReads is off but keeps writes, errors and init
 });
 
 it('returns the response unchanged when writing the row fails', function() {
-    $repository = new class() extends CallRepository {
+    $repository = new class () extends CallRepository {
         public bool $saveCalled = false;
 
         public function save(array $row): void
@@ -322,7 +322,7 @@ it('returns the response unchanged when writing the row fails', function() {
 });
 
 it('logs the call without an app when the app cannot be resolved', function() {
-    Craft::$container->set(ClientResolver::class, fn() => new class() extends ClientResolver {
+    Craft::$container->set(ClientResolver::class, fn() => new class () extends ClientResolver {
         public function resolve(ServerRequestInterface $request): ?array
         {
             throw new RuntimeException('No OAuth keys.');
