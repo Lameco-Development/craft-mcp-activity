@@ -37,6 +37,21 @@ jobs:
       - run: composer install --no-interaction --no-progress
       - run: composer check-cs
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, curl, dom, intl, mbstring, openssl, pdo, zip
+      # Resolve dependencies for this job's PHP, not the local platform pin.
+      - run: composer config --unset platform.php
+      # Composer skips or refuses versions with a known advisory, which would leave nothing to
+      # report. Resolve the newest allowed versions without that block, so the audit can fail.
+      - run: composer update --no-install --no-blocking --no-audit --no-interaction --no-progress
+      - run: composer audit --locked --abandoned=report
+
   phpstan:
     runs-on: ubuntu-latest
     strategy:
@@ -93,7 +108,6 @@ jobs:
       # Resolve dependencies for this job's PHP, not the local platform pin.
       - run: composer config --unset platform.php
       - run: composer install --no-interaction --no-progress
-      - run: composer audit
       - run: composer test -- --display-deprecations
 
   release-status:
@@ -105,7 +119,7 @@ jobs:
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
         (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-please--branches--'))
       )
-    needs: [package, ecs, phpstan, tests]
+    needs: [package, ecs, audit, phpstan, tests]
     runs-on: ubuntu-latest
     permissions:
       statuses: write
@@ -116,7 +130,7 @@ jobs:
         with:
           script: |
             const results = JSON.parse(process.env.MATRIX_RESULTS);
-            const passed = ['package', 'ecs', 'phpstan', 'tests']
+            const passed = ['package', 'ecs', 'audit', 'phpstan', 'tests']
               .every(job => results[job]?.result === 'success');
             await github.rest.repos.createCommitStatus({
               ...context.repo,
